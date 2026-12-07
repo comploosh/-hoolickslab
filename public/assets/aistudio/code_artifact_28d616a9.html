@@ -1,0 +1,1820 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>קליקוד חוליקים — מעבדת קוד, חול וחלקיקים</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Heebo:wght@400;500;700;800;900&display=swap" rel="stylesheet" />
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      font-family: 'Heebo', 'Inter', system-ui, -apple-system, sans-serif;
+      background-color: #0b1020;
+      color: #f8fafc;
+      margin: 0;
+      overflow-x: hidden;
+    }
+    .glass-panel {
+      background: rgba(15, 23, 42, 0.78);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid rgba(148, 163, 184, 0.16);
+    }
+    .canvas-grid-bg {
+      background-image:
+        radial-gradient(circle at 20% 20%, rgba(99, 102, 241, 0.14), transparent 45%),
+        radial-gradient(circle at 80% 80%, rgba(245, 158, 11, 0.12), transparent 45%),
+        linear-gradient(rgba(148, 163, 184, 0.04) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(148, 163, 184, 0.04) 1px, transparent 1px);
+      background-size: 100% 100%, 100% 100%, 32px 32px, 32px 32px;
+    }
+    input[type="range"] {
+      accent-color: #f59e0b;
+    }
+    .code-block-active {
+      box-shadow: 0 0 0 2px #f59e0b, 0 0 20px rgba(245, 158, 11, 0.35);
+      transform: scale(1.02);
+    }
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: rgba(15, 23, 42, 0.5);
+    }
+    ::-webkit-scrollbar-thumb {
+      background: rgba(148, 163, 184, 0.3);
+      border-radius: 999px;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- Header -->
+  <header class="glass-panel sticky top-0 z-30 border-b border-slate-800/80">
+    <div class="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-amber-400 via-orange-500 to-indigo-600 flex items-center justify-center shadow-lg shadow-amber-500/20">
+          <svg class="w-6 h-6 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M15 15l-2 5L9 9l11 4-5 2zm0 0l5 5M7.188 2.239l.777 2.897M5.136 7.965l-2.898-.777M13.95 4.05l-2.122 2.122m-5.657 5.656l-2.12 2.122" />
+          </svg>
+        </div>
+        <div>
+          <h1 class="text-xl sm:text-2xl font-extrabold tracking-tight bg-gradient-to-l from-amber-300 via-orange-300 to-indigo-300 bg-clip-text text-transparent">
+            קליקוד חוליקים
+          </h1>
+          <p class="text-xs text-slate-400 hidden sm:block">לחץ, תכנת בקליקים והחיה נחילים של חוליקים על המסך</p>
+        </div>
+      </div>
+
+      <!-- Mode Navigation -->
+      <nav class="flex flex-wrap items-center gap-1 bg-slate-900/90 p-1 rounded-xl border border-slate-800">
+        <button id="tab-sandbox" type="button" class="nav-tab px-2.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition bg-amber-500 text-slate-950 shadow">
+          מעבדת החוליקים
+        </button>
+        <button id="tab-clickode" type="button" class="nav-tab px-2.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition text-slate-300 hover:text-white hover:bg-slate-800">
+          קליקוד (תכנות בקליקים)
+        </button>
+        <button id="tab-presets" type="button" class="nav-tab px-2.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition text-slate-300 hover:text-white hover:bg-slate-800">
+          עולמות מוכנים
+        </button>
+        <button id="tab-articles" type="button" class="nav-tab px-2.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition text-slate-300 hover:text-white hover:bg-slate-800">
+          מאמרים והרצאות
+        </button>
+        <button id="tab-microscope" type="button" class="nav-tab px-2.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition text-slate-300 hover:text-white hover:bg-slate-800">
+          סקירת חוליקים
+        </button>
+        <button id="tab-ai" type="button" class="nav-tab px-2.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition text-slate-300 hover:text-white hover:bg-slate-800">
+          חוליק AI ✨
+        </button>
+      </nav>
+
+      <!-- Quick Audio & Stats -->
+      <div class="flex items-center gap-2">
+        <div class="hidden md:flex items-center gap-3 px-3 py-1.5 rounded-xl bg-slate-900/80 border border-slate-800 text-xs">
+          <span class="text-slate-400">חוליקים: <strong id="stat-count" class="text-amber-300 font-bold">0</strong></span>
+          <span class="text-slate-600">|</span>
+          <span class="text-slate-400">קצב: <strong id="stat-fps" class="text-emerald-400 font-bold">60</strong> FPS</span>
+        </div>
+        <button id="btn-mute" type="button" title="השתק / הפעל צלילים" class="p-2 rounded-xl bg-slate-900/90 border border-slate-800 text-slate-300 hover:text-amber-300 hover:border-amber-500/40 transition">
+          <svg id="icon-sound-on" class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M15.536 8.464a5 5 0 010 7.072m2.828-9.9a9 9 0 010 12.728M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z" />
+          </svg>
+          <svg id="icon-sound-off" class="w-5 h-5 hidden text-rose-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z" />
+            <path stroke-linecap="round" stroke-linejoin="round" d="M17 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2" />
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Workspace -->
+  <main class="flex-1 max-w-7xl w-full mx-auto px-4 py-4 grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+
+    <!-- Interactive Canvas Stage -->
+    <section id="stage-section" class="lg:col-span-8 flex flex-col gap-3">
+      <div class="relative flex-1 min-h-[380px] sm:min-h-[480px] lg:min-h-[560px] rounded-2xl overflow-hidden border border-slate-700/60 canvas-grid-bg shadow-2xl">
+        <canvas id="holikim-canvas" class="w-full h-full block cursor-crosshair touch-none"></canvas>
+
+        <!-- Floating Top-Right Hint -->
+        <div id="canvas-hint" class="pointer-events-none absolute top-3 right-3 px-3 py-1.5 rounded-full bg-slate-950/75 border border-slate-700/60 text-xs text-slate-300 flex items-center gap-2">
+          <span class="w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span>
+          <span id="hint-text">לחצו וגררו על הבמה כדי ליצור חוליקים</span>
+        </div>
+
+        <!-- Floating Bottom Tool Bar -->
+        <div class="absolute bottom-3 inset-x-3 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+          <div class="pointer-events-auto flex flex-wrap items-center gap-1.5 glass-panel px-2.5 py-2 rounded-2xl shadow-lg">
+            <button type="button" data-tool="spawn" class="tool-btn px-3 py-1.5 rounded-xl text-xs font-bold transition bg-amber-500 text-slate-950 flex items-center gap-1.5">
+              <span>✨ הוספה</span>
+              <kbd class="px-1.5 py-0.5 text-[10px] rounded bg-black/20 font-mono">1</kbd>
+            </button>
+            <button type="button" data-tool="attract" class="tool-btn px-3 py-1.5 rounded-xl text-xs font-bold transition text-slate-200 hover:bg-slate-800 flex items-center gap-1.5">
+              <span>🧲 משיכה</span>
+              <kbd class="px-1.5 py-0.5 text-[10px] rounded bg-white/10 font-mono">2</kbd>
+            </button>
+            <button type="button" data-tool="repel" class="tool-btn px-3 py-1.5 rounded-xl text-xs font-bold transition text-slate-200 hover:bg-slate-800 flex items-center gap-1.5">
+              <span>💥 דחייה</span>
+              <kbd class="px-1.5 py-0.5 text-[10px] rounded bg-white/10 font-mono">3</kbd>
+            </button>
+            <button type="button" data-tool="vortex" class="tool-btn px-3 py-1.5 rounded-xl text-xs font-bold transition text-slate-200 hover:bg-slate-800 flex items-center gap-1.5">
+              <span>🌀 מערבולת</span>
+              <kbd class="px-1.5 py-0.5 text-[10px] rounded bg-white/10 font-mono">4</kbd>
+            </button>
+          </div>
+
+          <div class="pointer-events-auto flex items-center gap-1.5 glass-panel px-2.5 py-2 rounded-2xl shadow-lg">
+            <button id="btn-burst" type="button" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-500 text-white transition">
+              🎆 פיצוץ מרכזי
+            </button>
+            <button id="btn-clear" type="button" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-800 hover:bg-rose-600/80 text-slate-200 hover:text-white transition">
+              🗑️ נקה
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Mobile Stats Row -->
+      <div class="flex md:hidden items-center justify-between px-4 py-2 rounded-xl glass-panel text-xs">
+        <span class="text-slate-400">חוליקים על המסך: <strong id="stat-count-mobile" class="text-amber-300">0</strong></span>
+        <span class="text-slate-400">קצב: <strong id="stat-fps-mobile" class="text-emerald-400">60</strong> FPS</span>
+      </div>
+    </section>
+
+    <!-- Side Control Panel -->
+    <aside id="side-panel" class="lg:col-span-4 flex flex-col gap-4">
+
+      <!-- Panel 1: Sandbox Controls -->
+      <div id="panel-sandbox" class="glass-panel rounded-2xl p-4 sm:p-5 flex flex-col gap-5">
+        <div class="flex items-center justify-between">
+          <h2 class="text-base font-bold text-white">שליטה בחוליקים</h2>
+          <button id="btn-toggle-creatures" type="button" class="px-3 py-1 rounded-full text-xs font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40 hover:bg-amber-500/30 transition">
+            מצב: חוליקים חיים 👀
+          </button>
+        </div>
+
+        <!-- Color Palette -->
+        <div>
+          <label class="block text-xs font-semibold text-slate-400 mb-2">פלטת צבעים</label>
+          <div class="grid grid-cols-5 gap-2">
+            <button type="button" data-palette="sand" class="palette-btn h-9 rounded-xl border-2 border-amber-400 bg-gradient-to-br from-amber-300 to-orange-500 transition" title="חול זהב"></button>
+            <button type="button" data-palette="cyber" class="palette-btn h-9 rounded-xl border-2 border-transparent bg-gradient-to-br from-cyan-400 to-fuchsia-500 transition" title="ניאון סייבר"></button>
+            <button type="button" data-palette="ocean" class="palette-btn h-9 rounded-xl border-2 border-transparent bg-gradient-to-br from-sky-300 to-indigo-600 transition" title="אוקיינוס"></button>
+            <button type="button" data-palette="sunset" class="palette-btn h-9 rounded-xl border-2 border-transparent bg-gradient-to-br from-rose-400 to-amber-500 transition" title="שקיעה"></button>
+            <button type="button" data-palette="rainbow" class="palette-btn h-9 rounded-xl border-2 border-transparent bg-gradient-to-br from-emerald-400 via-amber-400 to-pink-500 transition" title="קשת"></button>
+          </div>
+        </div>
+
+        <!-- Physics Sliders -->
+        <div class="space-y-4">
+          <div>
+            <div class="flex justify-between text-xs mb-1">
+              <span class="text-slate-300 font-medium">כוח משיכה (כבידה)</span>
+              <span id="val-gravity" class="text-amber-300 font-bold">0.12</span>
+            </div>
+            <input id="slider-gravity" type="range" min="-0.30" max="0.50" step="0.02" value="0.12" class="w-full cursor-pointer" />
+          </div>
+
+          <div>
+            <div class="flex justify-between text-xs mb-1">
+              <span class="text-slate-300 font-medium">גודל חוליק</span>
+              <span id="val-size" class="text-amber-300 font-bold">6</span>
+            </div>
+            <input id="slider-size" type="range" min="2" max="14" step="1" value="6" class="w-full cursor-pointer" />
+          </div>
+
+          <div>
+            <div class="flex justify-between text-xs mb-1">
+              <span class="text-slate-300 font-medium">קפיציות מהקירות</span>
+              <span id="val-bounce" class="text-amber-300 font-bold">0.78</span>
+            </div>
+            <input id="slider-bounce" type="range" min="0.20" max="0.98" step="0.02" value="0.78" class="w-full cursor-pointer" />
+          </div>
+
+          <div>
+            <div class="flex justify-between text-xs mb-1">
+              <span class="text-slate-300 font-medium">אורך שובל זוהר</span>
+              <span id="val-trail" class="text-amber-300 font-bold">בינוני</span>
+            </div>
+            <input id="slider-trail" type="range" min="1" max="5" step="1" value="3" class="w-full cursor-pointer" />
+          </div>
+        </div>
+
+        <!-- Quick Actions -->
+        <div class="pt-2 border-t border-slate-800 grid grid-cols-2 gap-2">
+          <button id="btn-rain" type="button" class="px-3 py-2 rounded-xl bg-slate-800/90 hover:bg-slate-700 text-xs font-bold text-slate-200 transition">
+            🌧️ גשם חוליקים
+          </button>
+          <button id="btn-zero-g" type="button" class="px-3 py-2 rounded-xl bg-slate-800/90 hover:bg-slate-700 text-xs font-bold text-slate-200 transition">
+            🪐 אפס כבידה
+          </button>
+        </div>
+      </div>
+
+      <!-- Panel 2: Click-Code Visual Builder -->
+      <div id="panel-clickode" class="glass-panel rounded-2xl p-4 sm:p-5 hidden flex-col gap-3.5">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="text-base font-bold text-white">קליקוד — תכנות בקליקים</h2>
+            <p class="text-xs text-slate-400">הרכיבו תסריט, שנו מספרים ותנאים, והריצו על הבמה</p>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <button id="btn-run-code" type="button" class="px-3 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-extrabold shadow-lg shadow-emerald-500/20 transition">
+              ▶ הרץ
+            </button>
+            <button id="btn-stop-code" type="button" class="hidden px-3 py-2 rounded-xl bg-rose-500 hover:bg-rose-400 text-white text-xs font-extrabold shadow-lg transition">
+              ⏹ עצור
+            </button>
+          </div>
+        </div>
+
+        <!-- Category Filter -->
+        <div class="flex flex-wrap gap-1 bg-slate-950/60 p-1 rounded-xl border border-slate-800/80 text-[11px] font-bold">
+          <button type="button" data-cat="all" class="cat-btn px-2.5 py-1 rounded-lg bg-amber-500 text-slate-950 transition">הכל</button>
+          <button type="button" data-cat="holikim" class="cat-btn px-2.5 py-1 rounded-lg text-slate-300 hover:bg-slate-800 transition">חוליקים</button>
+          <button type="button" data-cat="physics" class="cat-btn px-2.5 py-1 rounded-lg text-slate-300 hover:bg-slate-800 transition">פיזיקה</button>
+          <button type="button" data-cat="logic" class="cat-btn px-2.5 py-1 rounded-lg text-slate-300 hover:bg-slate-800 transition">לוגיקה ותנאים</button>
+          <button type="button" data-cat="style" class="cat-btn px-2.5 py-1 rounded-lg text-slate-300 hover:bg-slate-800 transition">מראה וצליל</button>
+        </div>
+
+        <!-- Available Command Blocks -->
+        <div id="cmd-palette" class="flex flex-wrap gap-1.5 max-h-36 overflow-y-auto pr-0.5">
+          <button type="button" data-cmd="spawnN" data-cat="holikim" class="cmd-add-btn px-2 py-1.5 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-300 text-[11px] font-semibold hover:bg-amber-500/25 transition">+ צור [N] חוליקים</button>
+          <button type="button" data-cmd="deleteN" data-cat="holikim" class="cmd-add-btn px-2 py-1.5 rounded-lg bg-rose-500/15 border border-rose-500/30 text-rose-300 text-[11px] font-semibold hover:bg-rose-500/25 transition">+ מחק [N] חוליקים</button>
+          <button type="button" data-cmd="rainN" data-cat="holikim" class="cmd-add-btn px-2 py-1.5 rounded-lg bg-sky-500/15 border border-sky-500/30 text-sky-300 text-[11px] font-semibold hover:bg-sky-500/25 transition">+ גשם [N] חוליקים</button>
+          <button type="button" data-cmd="setSize" data-cat="holikim" class="cmd-add-btn px-2 py-1.5 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-200 text-[11px] font-semibold hover:bg-amber-500/25 transition">+ גודל [N]</button>
+          <button type="button" data-cmd="clearAll" data-cat="holikim" class="cmd-add-btn px-2 py-1.5 rounded-lg bg-slate-700/40 border border-slate-600/50 text-slate-200 text-[11px] font-semibold hover:bg-slate-700/60 transition">+ נקה במה</button>
+
+          <button type="button" data-cmd="burst" data-cat="physics" class="cmd-add-btn px-2 py-1.5 rounded-lg bg-indigo-500/15 border border-indigo-500/30 text-indigo-300 text-[11px] font-semibold hover:bg-indigo-500/25 transition">+ פיצוץ [N]</button>
+          <button type="button" data-cmd="swirl" data-cat="physics" class="cmd-add-btn px-2 py-1.5 rounded-lg bg-cyan-500/15 border border-cyan-500/30 text-cyan-300 text-[11px] font-semibold hover:bg-cyan-500/25 transition">+ מערבולת [N]</button>
+          <button type="button" data-cmd="gather" data-cat="physics" class="cmd-add-btn px-2 py-1.5 rounded-lg bg-pink-500/15 border border-pink-500/30 text-pink-300 text-[11px] font-semibold hover:bg-pink-500/25 transition">+ אסוף למרכז [N]</button>
+          <button type="button" data-cmd="jumpUp" data-cat="physics" class="cmd-add-btn px-2 py-1.5 rounded-lg bg-teal-500/15 border border-teal-500/30 text-teal-300 text-[11px] font-semibold hover:bg-teal-500/25 transition">+ קפיצה למעלה [N]</button>
+          <button type="button" data-cmd="setG" data-cat="physics" class="cmd-add-btn px-2 py-1.5 rounded-lg bg-fuchsia-500/15 border border-fuchsia-500/30 text-fuchsia-300 text-[11px] font-semibold hover:bg-fuchsia-500/25 transition">+ קבע כבידה [N]</button>
+          <button type="button" data-cmd="flipG" data-cat="physics" class="cmd-add-btn px-2 py-1.5 rounded-lg bg-fuchsia-500/15 border border-fuchsia-500/30 text-fuchsia-200 text-[11px] font-semibold hover:bg-fuchsia-500/25 transition">+ הפוך כבידה</button>
+
+          <button type="button" data-cmd="ifThen" data-cat="logic" class="cmd-add-btn px-2 py-1.5 rounded-lg bg-violet-500/20 border border-violet-400/40 text-violet-200 text-[11px] font-semibold hover:bg-violet-500/30 transition">+ אם [] אז []</button>
+          <button type="button" data-cmd="wait" data-cat="logic" class="cmd-add-btn px-2 py-1.5 rounded-lg bg-orange-500/15 border border-orange-500/30 text-orange-300 text-[11px] font-semibold hover:bg-orange-500/25 transition">+ חכה [N] שניות</button>
+          <button type="button" data-cmd="repeatPrev" data-cat="logic" class="cmd-add-btn px-2 py-1.5 rounded-lg bg-lime-500/15 border border-lime-500/30 text-lime-300 text-[11px] font-semibold hover:bg-lime-500/25 transition">+ חזור על הקודם [N]×</button>
+
+          <button type="button" data-cmd="palette" data-cat="style" class="cmd-add-btn px-2 py-1.5 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-[11px] font-semibold hover:bg-emerald-500/25 transition">+ החלף צבעים</button>
+          <button type="button" data-cmd="toggleEyes" data-cat="style" class="cmd-add-btn px-2 py-1.5 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-200 text-[11px] font-semibold hover:bg-emerald-500/25 transition">+ החלף עיניים</button>
+          <button type="button" data-cmd="setTrail" data-cat="style" class="cmd-add-btn px-2 py-1.5 rounded-lg bg-cyan-500/15 border border-cyan-500/30 text-cyan-200 text-[11px] font-semibold hover:bg-cyan-500/25 transition">+ שובל זוהר [N]</button>
+          <button type="button" data-cmd="playNote" data-cat="style" class="cmd-add-btn px-2 py-1.5 rounded-lg bg-yellow-500/15 border border-yellow-500/30 text-yellow-200 text-[11px] font-semibold hover:bg-yellow-500/25 transition">+ נגן צליל [N]Hz</button>
+        </div>
+
+        <!-- Program Sequence -->
+        <div class="bg-slate-950/70 rounded-xl border border-slate-800 p-3">
+          <div class="flex items-center justify-between mb-2">
+            <span class="text-xs font-bold text-slate-300">רצף הפקודות שלך (<span id="program-count">0</span>):</span>
+            <div class="flex items-center gap-2">
+              <button id="btn-clear-program" type="button" class="text-[11px] text-slate-400 hover:text-rose-400 transition">נקה הכל</button>
+              <span class="text-slate-700">|</span>
+              <button id="btn-reset-program" type="button" class="text-[11px] text-slate-400 hover:text-amber-300 transition">ברירת מחדל</button>
+            </div>
+          </div>
+          <div id="program-list" class="space-y-2 max-h-64 overflow-y-auto pl-1"></div>
+        </div>
+      </div>
+
+      <!-- Panel 3: Presets -->
+      <div id="panel-presets" class="glass-panel rounded-2xl p-4 sm:p-5 hidden flex-col gap-3">
+        <h2 class="text-base font-bold text-white">עולמות חוליקים מוכנים</h2>
+        <p class="text-xs text-slate-400">טענו סצנה בלחיצה אחת ושנו אותה כרצונכם</p>
+
+        <div class="space-y-2.5">
+          <button type="button" data-preset="galaxy" class="preset-btn w-full text-right p-3.5 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-slate-700/60 hover:border-indigo-400/50 transition flex items-center justify-between">
+            <div>
+              <div class="font-bold text-sm text-indigo-300">🌌 מערבולת גלקטית</div>
+              <div class="text-xs text-slate-400 mt-0.5">אפס כבידה, תנועה סיבובית וצבעי אוקיינוס</div>
+            </div>
+            <span class="text-xs text-slate-500">הפעל ←</span>
+          </button>
+
+          <button type="button" data-preset="sandstorm" class="preset-btn w-full text-right p-3.5 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-slate-700/60 hover:border-amber-400/50 transition flex items-center justify-between">
+            <div>
+              <div class="font-bold text-sm text-amber-300">🏜️ סופת חוליקים</div>
+              <div class="text-xs text-slate-400 mt-0.5">חול זהב קופצני עם כבידה חזקה</div>
+            </div>
+            <span class="text-xs text-slate-500">הפעל ←</span>
+          </button>
+
+          <button type="button" data-preset="fireworks" class="preset-btn w-full text-right p-3.5 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-slate-700/60 hover:border-pink-400/50 transition flex items-center justify-between">
+            <div>
+              <div class="font-bold text-sm text-pink-300">🎆 זיקוקי ניאון</div>
+              <div class="text-xs text-slate-400 mt-0.5">פיצוצי צבע זוהרים עם שובל ארוך</div>
+            </div>
+            <span class="text-xs text-slate-500">הפעל ←</span>
+          </button>
+
+          <button type="button" data-preset="creatures" class="preset-btn w-full text-right p-3.5 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-slate-700/60 hover:border-emerald-400/50 transition flex items-center justify-between">
+            <div>
+              <div class="font-bold text-sm text-emerald-300">👀 מושבת החוליקים</div>
+              <div class="text-xs text-slate-400 mt-0.5">חוליקים גדולים עם עיניים שעוקבות אחריכם</div>
+            </div>
+            <span class="text-xs text-slate-500">הפעל ←</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Panel 4: Articles & Lectures -->
+      <div id="panel-articles" class="glass-panel rounded-2xl p-5 sm:p-6 hidden flex-col gap-4">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 class="text-xl font-extrabold text-white">📚 מאמרים והרצאות על חוליקים</h2>
+            <p class="text-xs text-slate-400">הארכיון הבדיוני המלא של מחקרים אקדמיים, תגליות היסטוריות וציטוטים מהרצאות מרחבי העולם</p>
+          </div>
+          <div class="flex gap-1.5 bg-slate-950/60 p-1 rounded-xl border border-slate-800 text-xs font-bold">
+            <button id="subtab-articles" type="button" class="px-4 py-2 rounded-lg bg-amber-500 text-slate-950 transition">📄 מאמרים מלאים</button>
+            <button id="subtab-lectures" type="button" class="px-4 py-2 rounded-lg text-slate-300 hover:bg-slate-800 transition">🎙️ ציטוטים מהרצאות</button>
+          </div>
+        </div>
+
+        <div id="articles-list" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
+        <div id="lectures-list" class="grid grid-cols-1 md:grid-cols-2 gap-4 hidden"></div>
+      </div>
+
+      <!-- Panel 5: Microscope / Holik Inspector -->
+      <div id="panel-microscope" class="glass-panel rounded-2xl p-5 sm:p-6 hidden flex-col gap-4">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 class="text-xl font-extrabold text-white">🔬 סקירת חוליקים — מעבדת מיקרוסקופ</h2>
+            <p class="text-xs text-slate-400">בחרו חוליק ספציפי מהרשימה, הגדילו אותו במיקרוסקופ ובדקו את המבנה והסוג שלו</p>
+          </div>
+          <div class="flex items-center gap-2">
+            <button id="btn-spawn-micro-holik" type="button" class="px-3 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-extrabold transition">
+              ✨ צור חוליק חדש
+            </button>
+            <button id="btn-pick-random-holik" type="button" class="px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold transition">
+              🎲 בחר אקראי
+            </button>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+          <!-- Microscope Left/Right Viewport -->
+          <div class="lg:col-span-7 flex flex-col gap-3">
+            <div class="relative rounded-2xl overflow-hidden border border-cyan-500/40 bg-slate-950 h-72 sm:h-80 flex items-center justify-center shadow-inner">
+              <canvas id="microscope-canvas" class="w-full h-full block"></canvas>
+              <div class="pointer-events-none absolute top-3 right-3 px-3 py-1 rounded-full bg-cyan-950/85 border border-cyan-500/40 text-xs font-mono text-cyan-300">
+                הגדלה: <span id="val-zoom">80</span>x
+              </div>
+              <div id="microscope-empty" class="pointer-events-none absolute inset-0 flex items-center justify-center text-sm text-slate-500 hidden">
+                אין חוליקים — לחצו על "צור חוליק חדש" למעלה
+              </div>
+            </div>
+
+            <div>
+              <div class="flex justify-between text-xs mb-1">
+                <span class="text-slate-300 font-medium">זום מיקרוסקופ (15x – 200x)</span>
+                <span id="val-zoom-label" class="text-cyan-300 font-bold">80x</span>
+              </div>
+              <input id="slider-zoom" type="range" min="15" max="200" step="5" value="80" class="w-full cursor-pointer" />
+            </div>
+          </div>
+
+          <!-- Info Column -->
+          <div class="lg:col-span-5 flex flex-col gap-3">
+            <div>
+              <label class="block text-xs font-semibold text-slate-400 mb-1.5">בחירת חוליק ספציפי:</label>
+              <select id="select-holik" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2.5 text-xs text-white focus:outline-none focus:border-amber-400">
+                <option value="">בחרו חוליק...</option>
+              </select>
+            </div>
+
+            <div class="p-4 rounded-xl bg-slate-900/85 border border-slate-800">
+              <div class="text-xs font-bold text-amber-300 mb-2">🧬 פרטי החוליק הספציפי</div>
+              <div id="holik-specific-info" class="grid grid-cols-2 gap-2 text-xs text-slate-300"></div>
+            </div>
+
+            <div class="p-4 rounded-xl bg-slate-900/85 border border-slate-800">
+              <div class="text-xs font-bold text-cyan-300 mb-1.5">📚 מידע כללי על הסוג</div>
+              <div id="holik-species-info" class="text-xs text-slate-300 leading-relaxed"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Panel 6: Holik AI (Gemini) -->
+      <div id="panel-ai" class="glass-panel rounded-2xl p-4 sm:p-5 hidden flex-col gap-3">
+        <div class="flex items-center justify-between">
+          <div>
+            <h2 class="text-base font-bold text-white">🤖 חוליק AI (מבוסס Gemini)</h2>
+            <p class="text-[11px] text-slate-400">שאלו כל שאלה על חוליקים או על השימוש באתר</p>
+          </div>
+          <button id="btn-ai-clear" type="button" class="text-[11px] text-slate-400 hover:text-rose-400 transition">נקה שיחה</button>
+        </div>
+
+        <!-- Quick Prompts -->
+        <div class="flex flex-wrap gap-1.5">
+          <button type="button" data-q="מה זה חוליקים ואיך יוצרים אותם באתר?" class="ai-quick-btn px-2 py-1 rounded-lg bg-slate-800/90 hover:bg-slate-700 text-[11px] text-amber-200 border border-slate-700 transition">מה זה חוליקים?</button>
+          <button type="button" data-q="איך בונים תסריט עם אם-אז בקליקוד?" class="ai-quick-btn px-2 py-1 rounded-lg bg-slate-800/90 hover:bg-slate-700 text-[11px] text-cyan-200 border border-slate-700 transition">איך עובד קליקוד?</button>
+          <button type="button" data-q="איך משתמשים במיקרוסקופ בסקירת חוליקים?" class="ai-quick-btn px-2 py-1 rounded-lg bg-slate-800/90 hover:bg-slate-700 text-[11px] text-emerald-200 border border-slate-700 transition">איך עובד המיקרוסקופ?</button>
+        </div>
+
+        <!-- Chat Messages -->
+        <div id="ai-messages" class="flex-1 min-h-[240px] max-h-[340px] overflow-y-auto space-y-2.5 bg-slate-950/70 rounded-xl border border-slate-800 p-3 text-xs">
+          <div class="p-2.5 rounded-xl bg-indigo-950/60 border border-indigo-500/30 text-slate-200 leading-relaxed">
+            שלום! אני <strong>חוליק AI</strong> המופעל על ידי Gemini. אשמח לענות על כל שאלה לגבי החוליקים, המדע הבדיוני שלהם, או איך להשתמש בכלים ובקליקוד שבאתר!
+          </div>
+        </div>
+
+        <!-- Chat Input -->
+        <form id="ai-form" class="flex items-center gap-2">
+          <input id="ai-input" type="text" placeholder="שאלו אותי על חוליקים או על האתר..." class="flex-1 bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-amber-400" />
+          <button id="ai-send" type="submit" class="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-extrabold transition shrink-0">
+            שלח
+          </button>
+        </form>
+      </div>
+
+    </aside>
+  </main>
+
+  <script>
+    let audioCtx = null;
+    let isMuted = false;
+
+    function initAudio() {
+      if (!audioCtx) {
+        const AudioContext = window.AudioContext || window.webkitAudioContext;
+        if (AudioContext) {
+          audioCtx = new AudioContext();
+        }
+      }
+      if (audioCtx && audioCtx.state === 'suspended') {
+        audioCtx.resume();
+      }
+    }
+
+    function playTone(freq = 440, duration = 0.08, type = 'sine', volume = 0.06) {
+      if (isMuted) return;
+      initAudio();
+      if (!audioCtx) return;
+      try {
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+        gain.gain.setValueAtTime(volume, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start();
+        osc.stop(audioCtx.currentTime + duration);
+      } catch (e) {}
+    }
+
+    const PALETTES = {
+      sand: ['#fde68a', '#fbbf24', '#f59e0b', '#fb923c', '#f97316'],
+      cyber: ['#22d3ee', '#818cf8', '#e879f9', '#f472b6', '#38bdf8'],
+      ocean: ['#7dd3fc', '#38bdf8', '#3b82f6', '#6366f1', '#a5f3fc'],
+      sunset: ['#fda4af', '#fb7185', '#f97316', '#facc15', '#c084fc'],
+      rainbow: ['#34d399', '#fbbf24', '#f472b6', '#60a5fa', '#a78bfa']
+    };
+
+    const TRAIL_ALPHAS = { 1: 0.55, 2: 0.35, 3: 0.22, 4: 0.12, 5: 0.06 };
+    const TRAIL_LABELS = { 1: 'קצר', 2: 'עדין', 3: 'בינוני', 4: 'ארוך', 5: 'זוהר מאוד' };
+
+    const COMMAND_CATALOG = {
+      spawnN: { prefix: 'צור', suffix: 'חוליקים', defaultNum: 30, min: 1, max: 200, step: 5, color: 'border-amber-500/40 bg-amber-500/10 text-amber-200', icon: '✨' },
+      deleteN: { prefix: 'מחק', suffix: 'חוליקים', defaultNum: 15, min: 1, max: 450, step: 5, color: 'border-rose-500/40 bg-rose-500/10 text-rose-200', icon: '🗑️' },
+      rainN: { prefix: 'גשם של', suffix: 'חוליקים', defaultNum: 40, min: 1, max: 200, step: 5, color: 'border-sky-500/40 bg-sky-500/10 text-sky-200', icon: '🌧️' },
+      setSize: { prefix: 'קבע גודל חוליק ל-', suffix: '', defaultNum: 9, min: 2, max: 18, step: 1, color: 'border-amber-500/40 bg-amber-500/10 text-amber-100', icon: '🔎' },
+      clearAll: { label: 'נקה את כל הבמה', color: 'border-slate-500/40 bg-slate-700/30 text-slate-200', icon: '🧹' },
+      burst: { prefix: 'פיצוץ בעוצמה', suffix: '', defaultNum: 10, min: 1, max: 30, step: 1, color: 'border-indigo-500/40 bg-indigo-500/10 text-indigo-200', icon: '🎆' },
+      swirl: { prefix: 'מערבולת בעוצמה', suffix: '', defaultNum: 5, min: 1, max: 20, step: 1, color: 'border-cyan-500/40 bg-cyan-500/10 text-cyan-200', icon: '🌀' },
+      gather: { prefix: 'אסוף למרכז בעוצמה', suffix: '', defaultNum: 7, min: 1, max: 20, step: 1, color: 'border-pink-500/40 bg-pink-500/10 text-pink-200', icon: '🧲' },
+      jumpUp: { prefix: 'קפיצה למעלה בעוצמה', suffix: '', defaultNum: 10, min: 1, max: 30, step: 1, color: 'border-teal-500/40 bg-teal-500/10 text-teal-200', icon: '⬆️' },
+      setG: { prefix: 'קבע כבידה ל-', suffix: '', defaultNum: 0, min: -0.5, max: 0.5, step: 0.05, color: 'border-fuchsia-500/40 bg-fuchsia-500/10 text-fuchsia-200', icon: '🪐' },
+      flipG: { label: 'הפוך כבידה', color: 'border-fuchsia-500/40 bg-fuchsia-500/10 text-fuchsia-100', icon: '🙃' },
+      wait: { prefix: 'חכה', suffix: 'שניות', defaultNum: 1, min: 0.1, max: 20, step: 0.2, color: 'border-orange-500/40 bg-orange-500/10 text-orange-200', icon: '⏳' },
+      ifThen: { isIf: true, defaultNum: 50, min: 0, max: 450, step: 5, color: 'border-violet-500/50 bg-violet-500/15 text-violet-200', icon: '🔀' },
+      repeatPrev: { prefix: 'חזור על הקודם', suffix: 'פעמים', defaultNum: 2, min: 1, max: 10, step: 1, color: 'border-lime-500/40 bg-lime-500/10 text-lime-200', icon: '🔁' },
+      palette: { label: 'החלף פלטת צבעים', color: 'border-emerald-500/40 bg-emerald-500/10 text-emerald-200', icon: '🎨' },
+      toggleEyes: { label: 'החלף מצב עיניים', color: 'border-emerald-500/40 bg-emerald-500/10 text-emerald-100', icon: '👀' },
+      setTrail: { prefix: 'קבע שובל זוהר ל-', suffix: '', defaultNum: 4, min: 1, max: 5, step: 1, color: 'border-cyan-500/40 bg-cyan-500/10 text-cyan-100', icon: '🌠' },
+      playNote: { prefix: 'נגן צליל', suffix: 'הרץ', defaultNum: 523, min: 150, max: 1500, step: 20, color: 'border-yellow-500/40 bg-yellow-500/10 text-yellow-200', icon: '🎵' }
+    };
+
+    const IF_CONDITIONS = [
+      { id: 'count_gt', label: 'חוליקים >', hasNum: true },
+      { id: 'count_lt', label: 'חוליקים <', hasNum: true },
+      { id: 'gravity_zero', label: 'כבידה = 0', hasNum: false },
+      { id: 'gravity_neg', label: 'כבידה הפוכה', hasNum: false },
+      { id: 'eyes_on', label: 'עיניים פעילות', hasNum: false }
+    ];
+
+    const IF_ACTIONS = [
+      { id: 'burst', label: 'פיצוץ אנרגיה' },
+      { id: 'swirl', label: 'סחרור מערבולת' },
+      { id: 'gather', label: 'אסוף למרכז' },
+      { id: 'delete20', label: 'מחק 20 חוליקים' },
+      { id: 'spawn30', label: 'צור 30 חוליקים' },
+      { id: 'palette', label: 'החלף צבעים' },
+      { id: 'flipG', label: 'הפוך כבידה' },
+      { id: 'setG0', label: 'אפס כבידה' },
+      { id: 'clearAll', label: 'נקה במה' }
+    ];
+
+    function makeBlock(cmd) {
+      const meta = COMMAND_CATALOG[cmd];
+      const block = { cmd };
+      if (meta.defaultNum !== undefined) block.num = meta.defaultNum;
+      if (meta.isIf) {
+        block.cond = 'count_gt';
+        block.thenCmd = 'burst';
+      }
+      return block;
+    }
+
+    const state = {
+      particles: [],
+      maxParticles: 450,
+      tool: 'spawn',
+      palette: 'sand',
+      gravity: 0.12,
+      size: 6,
+      bounce: 0.78,
+      trailLevel: 3,
+      creaturesMode: true,
+      pointer: { x: 0, y: 0, active: false, down: false },
+      program: [
+        makeBlock('spawnN'),
+        makeBlock('wait'),
+        makeBlock('ifThen'),
+        makeBlock('swirl')
+      ],
+      isRunningProgram: false,
+      activeCmdIndex: -1
+    };
+
+    const canvas = document.getElementById('holikim-canvas');
+    const ctx = canvas.getContext('2d');
+    let width = 0;
+    let height = 0;
+    let animId = null;
+    let lastTime = performance.now();
+    let frameCounter = 0;
+    let fpsTimer = 0;
+
+    function resizeCanvas() {
+      const rect = canvas.parentElement.getBoundingClientRect();
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      width = Math.max(280, Math.floor(rect.width));
+      height = Math.max(320, Math.floor(rect.height));
+      canvas.width = width * dpr;
+      canvas.height = height * dpr;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+
+    function randomColor() {
+      const cols = PALETTES[state.palette] || PALETTES.sand;
+      return cols[Math.floor(Math.random() * cols.length)];
+    }
+
+    let nextHolikId = 1;
+    let selectedHolikId = null;
+
+    function createParticle(x, y, vx, vy, radiusOverride) {
+      if (state.particles.length >= state.maxParticles) {
+        state.particles.shift();
+      }
+      const r = radiusOverride || Math.max(2, state.size + (Math.random() * 3 - 1.5));
+      state.particles.push({
+        id: nextHolikId++,
+        x,
+        y,
+        vx: vx !== undefined ? vx : (Math.random() - 0.5) * 6,
+        vy: vy !== undefined ? vy : (Math.random() - 0.5) * 6 - 1.5,
+        r,
+        color: randomColor(),
+        paletteType: state.palette,
+        bornAt: Date.now(),
+        blinkTimer: Math.random() * 200
+      });
+    }
+
+    function spawnBurst(cx, cy, count = 45, speed = 8) {
+      const x = cx ?? width / 2;
+      const y = cy ?? height / 2;
+      for (let i = 0; i < count; i++) {
+        const angle = (Math.PI * 2 * i) / count + Math.random() * 0.3;
+        const mag = (0.35 + Math.random() * 0.85) * speed;
+        createParticle(x, y, Math.cos(angle) * mag, Math.sin(angle) * mag);
+      }
+      playTone(520 + Math.random() * 180, 0.14, 'triangle', 0.08);
+    }
+
+    function updatePhysics() {
+      const px = state.pointer.x;
+      const py = state.pointer.y;
+
+      if (state.pointer.down && state.tool === 'spawn') {
+        for (let i = 0; i < 3; i++) {
+          createParticle(
+            px + (Math.random() - 0.5) * 14,
+            py + (Math.random() - 0.5) * 14
+          );
+        }
+        if (Math.random() < 0.25) {
+          playTone(320 + Math.random() * 360, 0.05, 'sine', 0.03);
+        }
+      }
+
+      for (let i = 0; i < state.particles.length; i++) {
+        const p = state.particles[i];
+
+        if (state.pointer.down && state.tool !== 'spawn') {
+          const dx = px - p.x;
+          const dy = py - p.y;
+          const distSq = dx * dx + dy * dy;
+          const dist = Math.sqrt(distSq) || 1;
+          if (dist < 260) {
+            const force = (1 - dist / 260) * 1.4;
+            if (state.tool === 'attract') {
+              p.vx += (dx / dist) * force * 0.9;
+              p.vy += (dy / dist) * force * 0.9;
+            } else if (state.tool === 'repel') {
+              p.vx -= (dx / dist) * force * 1.8;
+              p.vy -= (dy / dist) * force * 1.8;
+            } else if (state.tool === 'vortex') {
+              p.vx += (-dy / dist) * force * 1.3 + (dx / dist) * 0.18;
+              p.vy += (dx / dist) * force * 1.3 + (dy / dist) * 0.18;
+            }
+          }
+        }
+
+        p.vy += state.gravity;
+        p.vx *= 0.992;
+        p.vy *= 0.992;
+        p.x += p.vx;
+        p.y += p.vy;
+
+        if (p.x - p.r < 0) {
+          p.x = p.r;
+          p.vx *= -state.bounce;
+        } else if (p.x + p.r > width) {
+          p.x = width - p.r;
+          p.vx *= -state.bounce;
+        }
+
+        if (p.y - p.r < 0) {
+          p.y = p.r;
+          p.vy *= -state.bounce;
+        } else if (p.y + p.r > height) {
+          p.y = height - p.r;
+          p.vy *= -state.bounce;
+          p.vx *= 0.96;
+        }
+
+        p.blinkTimer -= 1;
+        if (p.blinkTimer < -8) {
+          p.blinkTimer = 120 + Math.random() * 200;
+        }
+      }
+    }
+
+    function drawFrame(now) {
+      const dt = now - lastTime;
+      lastTime = now;
+      frameCounter++;
+      fpsTimer += dt;
+      if (fpsTimer >= 400) {
+        const fps = Math.min(60, Math.round((frameCounter * 1000) / fpsTimer));
+        document.getElementById('stat-fps').textContent = fps;
+        document.getElementById('stat-fps-mobile').textContent = fps;
+        document.getElementById('stat-count').textContent = state.particles.length;
+        document.getElementById('stat-count-mobile').textContent = state.particles.length;
+        frameCounter = 0;
+        fpsTimer = 0;
+      }
+
+      const fadeAlpha = TRAIL_ALPHAS[state.trailLevel] || 0.22;
+      ctx.fillStyle = `rgba(11, 16, 32, ${fadeAlpha})`;
+      ctx.fillRect(0, 0, width, height);
+
+      updatePhysics();
+
+      if (state.pointer.active && state.tool !== 'spawn') {
+        ctx.beginPath();
+        ctx.arc(state.pointer.x, state.pointer.y, state.pointer.down ? 52 : 36, 0, Math.PI * 2);
+        ctx.strokeStyle = state.tool === 'repel' ? 'rgba(244, 63, 94, 0.45)' : state.tool === 'vortex' ? 'rgba(34, 211, 238, 0.45)' : 'rgba(251, 191, 36, 0.45)';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
+
+      for (let i = 0; i < state.particles.length; i++) {
+        const p = state.particles[i];
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+        ctx.fillStyle = p.color;
+        ctx.fill();
+
+        if (state.creaturesMode && p.r >= 5) {
+          const isBlinking = p.blinkTimer < 0;
+          const eyeOffsetX = p.r * 0.34;
+          const eyeOffsetY = -p.r * 0.14;
+          const eyeR = Math.max(1.1, p.r * 0.18);
+
+          if (!isBlinking) {
+            ctx.fillStyle = '#ffffff';
+            ctx.beginPath();
+            ctx.arc(p.x - eyeOffsetX, p.y + eyeOffsetY, eyeR, 0, Math.PI * 2);
+            ctx.arc(p.x + eyeOffsetX, p.y + eyeOffsetY, eyeR, 0, Math.PI * 2);
+            ctx.fill();
+
+            const lookAngle = state.pointer.active
+              ? Math.atan2(state.pointer.y - p.y, state.pointer.x - p.x)
+              : Math.atan2(p.vy, p.vx);
+            const pxOff = Math.cos(lookAngle) * (eyeR * 0.35);
+            const pyOff = Math.sin(lookAngle) * (eyeR * 0.35);
+
+            ctx.fillStyle = '#0f172a';
+            ctx.beginPath();
+            ctx.arc(p.x - eyeOffsetX + pxOff, p.y + eyeOffsetY + pyOff, eyeR * 0.55, 0, Math.PI * 2);
+            ctx.arc(p.x + eyeOffsetX + pxOff, p.y + eyeOffsetY + pyOff, eyeR * 0.55, 0, Math.PI * 2);
+            ctx.fill();
+          } else {
+            ctx.strokeStyle = '#0f172a';
+            ctx.lineWidth = 1.2;
+            ctx.beginPath();
+            ctx.moveTo(p.x - eyeOffsetX - eyeR, p.y + eyeOffsetY);
+            ctx.lineTo(p.x - eyeOffsetX + eyeR, p.y + eyeOffsetY);
+            ctx.moveTo(p.x + eyeOffsetX - eyeR, p.y + eyeOffsetY);
+            ctx.lineTo(p.x + eyeOffsetX + eyeR, p.y + eyeOffsetY);
+            ctx.stroke();
+          }
+        }
+      }
+
+      // Highlight selected Holik when Microscope tab is active
+      if (!panels.microscope.classList.contains('hidden') && selectedHolikId !== null) {
+        const target = state.particles.find((pt) => pt.id === selectedHolikId);
+        if (target) {
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(target.x, target.y, target.r + 9, 0, Math.PI * 2);
+          ctx.strokeStyle = '#22d3ee';
+          ctx.lineWidth = 2;
+          ctx.setLineDash([4, 3]);
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+
+      if (!panels.microscope.classList.contains('hidden')) {
+        renderMicroscope();
+      }
+
+      animId = requestAnimationFrame(drawFrame);
+    }
+
+    function updatePointerPos(e) {
+      const rect = canvas.getBoundingClientRect();
+      state.pointer.x = e.clientX - rect.left;
+      state.pointer.y = e.clientY - rect.top;
+    }
+
+    canvas.addEventListener('pointerdown', (e) => {
+      initAudio();
+      canvas.setPointerCapture(e.pointerId);
+      updatePointerPos(e);
+      state.pointer.active = true;
+      state.pointer.down = true;
+      if (!panels.microscope.classList.contains('hidden') && state.particles.length > 0) {
+        let best = null;
+        let bestDist = 42;
+        for (const p of state.particles) {
+          const d = Math.hypot(p.x - state.pointer.x, p.y - state.pointer.y);
+          if (d < bestDist) {
+            bestDist = d;
+            best = p;
+          }
+        }
+        if (best) {
+          selectedHolikId = best.id;
+          refreshHolikSelector();
+          playTone(700, 0.08, 'sine', 0.06);
+          return;
+        }
+      }
+      if (state.tool === 'spawn') {
+        spawnBurst(state.pointer.x, state.pointer.y, 8, 4.5);
+      }
+    });
+
+    canvas.addEventListener('pointermove', (e) => {
+      updatePointerPos(e);
+      state.pointer.active = true;
+    });
+
+    canvas.addEventListener('pointerup', () => {
+      state.pointer.down = false;
+    });
+
+    canvas.addEventListener('pointerleave', () => {
+      state.pointer.active = false;
+      state.pointer.down = false;
+    });
+
+    const tabs = {
+      sandbox: document.getElementById('tab-sandbox'),
+      clickode: document.getElementById('tab-clickode'),
+      presets: document.getElementById('tab-presets'),
+      articles: document.getElementById('tab-articles'),
+      microscope: document.getElementById('tab-microscope'),
+      ai: document.getElementById('tab-ai')
+    };
+    const panels = {
+      sandbox: document.getElementById('panel-sandbox'),
+      clickode: document.getElementById('panel-clickode'),
+      presets: document.getElementById('panel-presets'),
+      articles: document.getElementById('panel-articles'),
+      microscope: document.getElementById('panel-microscope'),
+      ai: document.getElementById('panel-ai')
+    };
+
+    const stageSectionEl = document.getElementById('stage-section');
+    const sidePanelEl = document.getElementById('side-panel');
+    const FULLSCREEN_TABS = ['articles', 'microscope', 'ai'];
+
+    function switchTab(target) {
+      const isFull = FULLSCREEN_TABS.includes(target);
+      stageSectionEl.classList.toggle('hidden', isFull);
+      sidePanelEl.classList.toggle('lg:col-span-4', !isFull);
+      sidePanelEl.classList.toggle('lg:col-span-12', isFull);
+
+      Object.keys(tabs).forEach((key) => {
+        const isActive = key === target;
+        tabs[key].className = isActive
+          ? 'nav-tab px-2.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition bg-amber-500 text-slate-950 shadow'
+          : 'nav-tab px-2.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition text-slate-300 hover:text-white hover:bg-slate-800';
+        panels[key].classList.toggle('hidden', !isActive);
+        panels[key].classList.toggle('flex', isActive);
+      });
+      if (!isFull) {
+        requestAnimationFrame(resizeCanvas);
+      }
+      if (target === 'microscope') {
+        refreshHolikSelector();
+      }
+      playTone(460, 0.05, 'sine', 0.04);
+    }
+
+    tabs.sandbox.addEventListener('click', () => switchTab('sandbox'));
+    tabs.clickode.addEventListener('click', () => switchTab('clickode'));
+    tabs.presets.addEventListener('click', () => switchTab('presets'));
+    tabs.articles.addEventListener('click', () => switchTab('articles'));
+    tabs.microscope.addEventListener('click', () => switchTab('microscope'));
+    tabs.ai.addEventListener('click', () => switchTab('ai'));
+
+    const toolHints = {
+      spawn: 'לחצו וגררו על הבמה כדי ליצור חוליקים',
+      attract: 'לחצו וגררו כדי למשוך את החוליקים כמו מגנט',
+      repel: 'לחצו וגררו כדי להדוף חוליקים לכל הכיוונים',
+      vortex: 'לחצו וגררו כדי ליצור מערבולת מסחררת'
+    };
+
+    function selectTool(toolName) {
+      if (!toolHints[toolName]) return;
+      state.tool = toolName;
+      document.querySelectorAll('.tool-btn').forEach((b) => {
+        const active = b.dataset.tool === toolName;
+        b.className = active
+          ? 'tool-btn px-3 py-1.5 rounded-xl text-xs font-bold transition bg-amber-500 text-slate-950 flex items-center gap-1.5'
+          : 'tool-btn px-3 py-1.5 rounded-xl text-xs font-bold transition text-slate-200 hover:bg-slate-800 flex items-center gap-1.5';
+        const kbd = b.querySelector('kbd');
+        if (kbd) {
+          kbd.className = active
+            ? 'px-1.5 py-0.5 text-[10px] rounded bg-black/20 font-mono'
+            : 'px-1.5 py-0.5 text-[10px] rounded bg-white/10 font-mono';
+        }
+      });
+      document.getElementById('hint-text').textContent = toolHints[state.tool];
+      playTone(540, 0.05, 'sine', 0.04);
+    }
+
+    document.querySelectorAll('.tool-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        selectTool(btn.dataset.tool);
+      });
+    });
+
+    const TOOL_SHORTCUTS = {
+      '1': 'spawn',
+      '2': 'attract',
+      '3': 'repel',
+      '4': 'vortex',
+      'Digit1': 'spawn',
+      'Digit2': 'attract',
+      'Digit3': 'repel',
+      'Digit4': 'vortex',
+      'Numpad1': 'spawn',
+      'Numpad2': 'attract',
+      'Numpad3': 'repel',
+      'Numpad4': 'vortex'
+    };
+
+    window.addEventListener('keydown', (e) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const tag = document.activeElement ? document.activeElement.tagName : '';
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      const targetTool = TOOL_SHORTCUTS[e.key] || TOOL_SHORTCUTS[e.code];
+      if (targetTool) {
+        e.preventDefault();
+        selectTool(targetTool);
+      }
+    });
+
+    document.getElementById('btn-mute').addEventListener('click', () => {
+      isMuted = !isMuted;
+      document.getElementById('icon-sound-on').classList.toggle('hidden', isMuted);
+      document.getElementById('icon-sound-off').classList.toggle('hidden', !isMuted);
+      if (!isMuted) playTone(600, 0.07, 'sine', 0.05);
+    });
+
+    document.getElementById('btn-burst').addEventListener('click', () => {
+      spawnBurst(width / 2, height / 2, 50, 9);
+    });
+
+    document.getElementById('btn-clear').addEventListener('click', () => {
+      state.particles = [];
+      playTone(240, 0.1, 'sawtooth', 0.04);
+    });
+
+    const creaturesBtn = document.getElementById('btn-toggle-creatures');
+    creaturesBtn.addEventListener('click', () => {
+      state.creaturesMode = !state.creaturesMode;
+      creaturesBtn.textContent = state.creaturesMode ? 'מצב: חוליקים חיים 👀' : 'מצב: אבק זוהר ✨';
+      playTone(500, 0.06, 'sine', 0.05);
+    });
+
+    function setPalette(name) {
+      state.palette = name;
+      document.querySelectorAll('.palette-btn').forEach((b) => {
+        b.classList.toggle('border-amber-400', b.dataset.palette === name);
+        b.classList.toggle('border-transparent', b.dataset.palette !== name);
+        b.classList.toggle('scale-105', b.dataset.palette === name);
+      });
+      state.particles.forEach((p) => {
+        p.color = randomColor();
+      });
+    }
+
+    document.querySelectorAll('.palette-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        setPalette(btn.dataset.palette);
+        playTone(620, 0.06, 'triangle', 0.05);
+      });
+    });
+
+    const sliderGravity = document.getElementById('slider-gravity');
+    const sliderSize = document.getElementById('slider-size');
+    const sliderBounce = document.getElementById('slider-bounce');
+    const sliderTrail = document.getElementById('slider-trail');
+
+    function syncSlidersUI() {
+      sliderGravity.value = state.gravity;
+      document.getElementById('val-gravity').textContent = Number(state.gravity).toFixed(2);
+      sliderSize.value = state.size;
+      document.getElementById('val-size').textContent = state.size;
+      sliderBounce.value = state.bounce;
+      document.getElementById('val-bounce').textContent = Number(state.bounce).toFixed(2);
+      sliderTrail.value = state.trailLevel;
+      document.getElementById('val-trail').textContent = TRAIL_LABELS[state.trailLevel];
+    }
+
+    sliderGravity.addEventListener('input', (e) => {
+      state.gravity = parseFloat(e.target.value);
+      syncSlidersUI();
+    });
+
+    sliderSize.addEventListener('input', (e) => {
+      state.size = parseInt(e.target.value, 10);
+      state.particles.forEach((p) => {
+        p.r = Math.max(2, state.size + (Math.random() * 2 - 1));
+      });
+      syncSlidersUI();
+    });
+
+    sliderBounce.addEventListener('input', (e) => {
+      state.bounce = parseFloat(e.target.value);
+      syncSlidersUI();
+    });
+
+    sliderTrail.addEventListener('input', (e) => {
+      state.trailLevel = parseInt(e.target.value, 10);
+      syncSlidersUI();
+    });
+
+    document.getElementById('btn-rain').addEventListener('click', () => {
+      for (let i = 0; i < 45; i++) {
+        createParticle(Math.random() * width, 15 + Math.random() * 25, (Math.random() - 0.5) * 2, Math.random() * 3);
+      }
+      playTone(680, 0.1, 'sine', 0.06);
+    });
+
+    document.getElementById('btn-zero-g').addEventListener('click', () => {
+      state.gravity = state.gravity === 0 ? 0.12 : 0;
+      syncSlidersUI();
+      playTone(state.gravity === 0 ? 740 : 380, 0.1, 'triangle', 0.06);
+    });
+
+    const programListEl = document.getElementById('program-list');
+    const programCountEl = document.getElementById('program-count');
+    let programTimer = null;
+
+    // Category filter for Click-Code blocks
+    document.querySelectorAll('.cat-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const cat = btn.dataset.cat;
+        document.querySelectorAll('.cat-btn').forEach((b) => {
+          const active = b === btn;
+          b.className = active
+            ? 'cat-btn px-2.5 py-1 rounded-lg bg-amber-500 text-slate-950 transition'
+            : 'cat-btn px-2.5 py-1 rounded-lg text-slate-300 hover:bg-slate-800 transition';
+        });
+        document.querySelectorAll('#cmd-palette .cmd-add-btn').forEach((cmdBtn) => {
+          const show = cat === 'all' || cmdBtn.dataset.cat === cat;
+          cmdBtn.classList.toggle('hidden', !show);
+        });
+      });
+    });
+
+    function renderProgram() {
+      programListEl.innerHTML = '';
+      programCountEl.textContent = state.program.length;
+      if (state.program.length === 0) {
+        programListEl.innerHTML = '<div class="text-xs text-slate-500 text-center py-6">לחצו על הפקודות למעלה כדי להוסיף צעדים לתסריט</div>';
+        return;
+      }
+
+      state.program.forEach((block, idx) => {
+        const meta = COMMAND_CATALOG[block.cmd];
+        const row = document.createElement('div');
+        row.className = `flex flex-wrap items-center justify-between gap-1.5 px-2.5 py-2 rounded-xl border text-xs font-semibold transition ${meta.color} ${state.activeCmdIndex === idx ? 'code-block-active' : ''}`;
+
+        let bodyHtml = `<span class="opacity-60 font-mono text-[11px]">${idx + 1}.</span><span>${meta.icon}</span>`;
+
+        if (meta.isIf) {
+          const condMeta = IF_CONDITIONS.find((c) => c.id === block.cond) || IF_CONDITIONS[0];
+          const condOptions = IF_CONDITIONS.map((c) => `<option value="${c.id}" ${c.id === block.cond ? 'selected' : ''}>${c.label}</option>`).join('');
+          const actOptions = IF_ACTIONS.map((a) => `<option value="${a.id}" ${a.id === block.thenCmd ? 'selected' : ''}>${a.label}</option>`).join('');
+          bodyHtml += `
+            <span>אם</span>
+            <select data-field="cond" data-idx="${idx}" class="bg-slate-900/90 border border-slate-700 rounded-lg px-1.5 py-0.5 text-[11px] text-white focus:outline-none">
+              ${condOptions}
+            </select>
+            ${condMeta.hasNum ? `<input type="number" data-field="num" data-idx="${idx}" min="${meta.min}" max="${meta.max}" step="${meta.step}" value="${block.num}" class="w-14 bg-slate-900/90 border border-slate-700 rounded-lg px-1.5 py-0.5 text-[11px] text-amber-300 text-center font-mono focus:outline-none" />` : ''}
+            <span>אז</span>
+            <select data-field="thenCmd" data-idx="${idx}" class="bg-slate-900/90 border border-slate-700 rounded-lg px-1.5 py-0.5 text-[11px] text-white focus:outline-none">
+              ${actOptions}
+            </select>
+          `;
+        } else if (meta.defaultNum !== undefined) {
+          bodyHtml += `
+            <span>${meta.prefix}</span>
+            <input type="number" data-field="num" data-idx="${idx}" min="${meta.min}" max="${meta.max}" step="${meta.step}" value="${block.num}" class="w-14 bg-slate-900/90 border border-slate-700 rounded-lg px-1.5 py-0.5 text-[11px] text-amber-300 text-center font-mono focus:outline-none" />
+            ${meta.suffix ? `<span>${meta.suffix}</span>` : ''}
+          `;
+        } else {
+          bodyHtml += `<span>${meta.label}</span>`;
+        }
+
+        row.innerHTML = `
+          <div class="flex flex-wrap items-center gap-1.5 flex-1 min-w-0">
+            ${bodyHtml}
+          </div>
+          <div class="flex items-center gap-0.5 shrink-0">
+            <button type="button" data-move="${idx}" data-dir="-1" class="text-slate-400 hover:text-white px-1 py-0.5 rounded text-[10px]" title="הזז למעלה">▲</button>
+            <button type="button" data-move="${idx}" data-dir="1" class="text-slate-400 hover:text-white px-1 py-0.5 rounded text-[10px]" title="הזז למטה">▼</button>
+            <button type="button" data-remove="${idx}" class="text-slate-400 hover:text-rose-400 px-1 py-0.5 rounded transition" title="הסר פקודה">✕</button>
+          </div>
+        `;
+        programListEl.appendChild(row);
+      });
+    }
+
+    programListEl.addEventListener('change', (e) => {
+      const el = e.target;
+      if (!el.dataset || el.dataset.idx === undefined) return;
+      const idx = parseInt(el.dataset.idx, 10);
+      const block = state.program[idx];
+      if (!block) return;
+      const field = el.dataset.field;
+      if (field === 'num') {
+        const meta = COMMAND_CATALOG[block.cmd];
+        let val = parseFloat(el.value);
+        if (isNaN(val)) val = meta.defaultNum;
+        val = Math.max(meta.min, Math.min(meta.max, val));
+        block.num = val;
+        el.value = val;
+      } else if (field === 'cond') {
+        block.cond = el.value;
+        renderProgram();
+      } else if (field === 'thenCmd') {
+        block.thenCmd = el.value;
+      }
+    });
+
+    programListEl.addEventListener('click', (e) => {
+      if (state.isRunningProgram) return;
+      const removeBtn = e.target.closest('[data-remove]');
+      if (removeBtn) {
+        const idx = parseInt(removeBtn.dataset.remove, 10);
+        state.program.splice(idx, 1);
+        renderProgram();
+        playTone(300, 0.05, 'sine', 0.04);
+        return;
+      }
+      const moveBtn = e.target.closest('[data-move]');
+      if (moveBtn) {
+        const idx = parseInt(moveBtn.dataset.move, 10);
+        const dir = parseInt(moveBtn.dataset.dir, 10);
+        const target = idx + dir;
+        if (target >= 0 && target < state.program.length) {
+          const tmp = state.program[idx];
+          state.program[idx] = state.program[target];
+          state.program[target] = tmp;
+          renderProgram();
+          playTone(420, 0.04, 'sine', 0.03);
+        }
+      }
+    });
+
+    document.querySelectorAll('.cmd-add-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (state.isRunningProgram) return;
+        if (state.program.length >= 25) return;
+        state.program.push(makeBlock(btn.dataset.cmd));
+        renderProgram();
+        playTone(580, 0.05, 'sine', 0.05);
+      });
+    });
+
+    document.getElementById('btn-clear-program').addEventListener('click', () => {
+      if (state.isRunningProgram) return;
+      state.program = [];
+      renderProgram();
+      playTone(280, 0.06, 'sine', 0.04);
+    });
+
+    document.getElementById('btn-reset-program').addEventListener('click', () => {
+      if (state.isRunningProgram) return;
+      state.program = [
+        makeBlock('spawnN'),
+        makeBlock('wait'),
+        makeBlock('ifThen'),
+        makeBlock('swirl')
+      ];
+      renderProgram();
+      playTone(420, 0.06, 'sine', 0.04);
+    });
+
+    function runSimpleAction(actionId, numVal) {
+      if (actionId === 'spawnN' || actionId === 'spawn30') {
+        const count = Math.min(200, Math.max(1, Math.round(numVal || 30)));
+        spawnBurst(width / 2, height / 2, count, 6.5);
+      } else if (actionId === 'deleteN' || actionId === 'delete20') {
+        const count = Math.min(state.particles.length, Math.max(1, Math.round(numVal || 20)));
+        state.particles.splice(0, count);
+        playTone(260, 0.1, 'sawtooth', 0.04);
+      } else if (actionId === 'rainN') {
+        const count = Math.min(200, Math.max(1, Math.round(numVal || 40)));
+        for (let i = 0; i < count; i++) {
+          createParticle(Math.random() * width, 15 + Math.random() * 25, (Math.random() - 0.5) * 2, Math.random() * 3);
+        }
+        playTone(680, 0.1, 'sine', 0.06);
+      } else if (actionId === 'setSize') {
+        state.size = Math.max(2, Math.min(18, Math.round(numVal || 6)));
+        state.particles.forEach((p) => { p.r = Math.max(2, state.size + (Math.random() * 2 - 1)); });
+        syncSlidersUI();
+        playTone(500, 0.08, 'sine', 0.05);
+      } else if (actionId === 'clearAll') {
+        state.particles = [];
+        playTone(220, 0.1, 'sawtooth', 0.04);
+      } else if (actionId === 'burst') {
+        const power = Number(numVal || 10);
+        state.particles.forEach((p) => {
+          const angle = Math.atan2(p.y - height / 2, p.x - width / 2);
+          p.vx += Math.cos(angle) * power;
+          p.vy += Math.sin(angle) * power;
+        });
+        playTone(720, 0.14, 'triangle', 0.08);
+      } else if (actionId === 'swirl') {
+        const power = Number(numVal || 5) * 0.01;
+        state.particles.forEach((p) => {
+          const dx = p.x - width / 2;
+          const dy = p.y - height / 2;
+          p.vx += -dy * power;
+          p.vy += dx * power;
+        });
+        playTone(540, 0.14, 'sine', 0.06);
+      } else if (actionId === 'gather') {
+        const power = Number(numVal || 7) * 0.01;
+        state.particles.forEach((p) => {
+          p.vx += (width / 2 - p.x) * power;
+          p.vy += (height / 2 - p.y) * power;
+        });
+        playTone(490, 0.12, 'sine', 0.06);
+      } else if (actionId === 'jumpUp') {
+        const power = Number(numVal || 10);
+        state.particles.forEach((p) => {
+          p.vy -= power * (0.7 + Math.random() * 0.6);
+        });
+        playTone(620, 0.12, 'triangle', 0.06);
+      } else if (actionId === 'setG' || actionId === 'setG0') {
+        state.gravity = actionId === 'setG0' ? 0 : Number(numVal ?? 0);
+        syncSlidersUI();
+        playTone(430, 0.1, 'triangle', 0.06);
+      } else if (actionId === 'flipG') {
+        state.gravity = -state.gravity || -0.14;
+        syncSlidersUI();
+        playTone(400, 0.12, 'triangle', 0.06);
+      } else if (actionId === 'palette') {
+        const keys = Object.keys(PALETTES);
+        const nextIdx = (keys.indexOf(state.palette) + 1) % keys.length;
+        setPalette(keys[nextIdx]);
+        playTone(660, 0.09, 'sine', 0.06);
+      } else if (actionId === 'toggleEyes') {
+        state.creaturesMode = !state.creaturesMode;
+        creaturesBtn.textContent = state.creaturesMode ? 'מצב: חוליקים חיים 👀' : 'מצב: אבק זוהר ✨';
+        playTone(510, 0.07, 'sine', 0.05);
+      } else if (actionId === 'setTrail') {
+        state.trailLevel = Math.max(1, Math.min(5, Math.round(numVal || 3)));
+        syncSlidersUI();
+        playTone(590, 0.07, 'sine', 0.05);
+      } else if (actionId === 'playNote') {
+        const freq = Math.max(150, Math.min(1500, Number(numVal || 523)));
+        playTone(freq, 0.22, 'sine', 0.09);
+      }
+    }
+
+    function evaluateCondition(condId, numVal) {
+      if (condId === 'count_gt') return state.particles.length > Number(numVal || 0);
+      if (condId === 'count_lt') return state.particles.length < Number(numVal || 0);
+      if (condId === 'gravity_zero') return Math.abs(state.gravity) < 0.001;
+      if (condId === 'gravity_neg') return state.gravity < 0;
+      if (condId === 'eyes_on') return state.creaturesMode;
+      return false;
+    }
+
+    function executeBlock(block, idx) {
+      if (block.cmd === 'wait') {
+        return Math.max(100, Number(block.num || 1) * 1000);
+      }
+      if (block.cmd === 'ifThen') {
+        if (evaluateCondition(block.cond, block.num)) {
+          const defVal = block.thenCmd === 'delete20' ? 20 : block.thenCmd === 'spawn30' ? 30 : 10;
+          runSimpleAction(block.thenCmd, defVal);
+        }
+        return 450;
+      }
+      if (block.cmd === 'repeatPrev') {
+        const prev = state.program[idx - 1];
+        if (prev && prev.cmd !== 'repeatPrev' && prev.cmd !== 'wait') {
+          const times = Math.max(1, Math.min(10, Math.round(block.num || 2)));
+          for (let t = 0; t < times; t++) {
+            executeBlock(prev, idx - 1);
+          }
+        }
+        return 450;
+      }
+      runSimpleAction(block.cmd, block.num);
+      return 450;
+    }
+
+    const runCodeBtn = document.getElementById('btn-run-code');
+    const stopCodeBtn = document.getElementById('btn-stop-code');
+
+    function finishProgramRun() {
+      if (programTimer) {
+        clearTimeout(programTimer);
+        programTimer = null;
+      }
+      state.activeCmdIndex = -1;
+      state.isRunningProgram = false;
+      runCodeBtn.classList.remove('hidden');
+      stopCodeBtn.classList.add('hidden');
+      renderProgram();
+    }
+
+    stopCodeBtn.addEventListener('click', () => {
+      finishProgramRun();
+      playTone(280, 0.08, 'sine', 0.05);
+    });
+
+    runCodeBtn.addEventListener('click', () => {
+      if (state.isRunningProgram || state.program.length === 0) return;
+      initAudio();
+      state.isRunningProgram = true;
+      runCodeBtn.classList.add('hidden');
+      stopCodeBtn.classList.remove('hidden');
+
+      let step = 0;
+      function nextStep() {
+        if (!state.isRunningProgram || step >= state.program.length) {
+          finishProgramRun();
+          return;
+        }
+        state.activeCmdIndex = step;
+        renderProgram();
+        const delay = executeBlock(state.program[step], step);
+        step++;
+        programTimer = setTimeout(nextStep, delay);
+      }
+      nextStep();
+    });
+
+    document.querySelectorAll('.preset-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const preset = btn.dataset.preset;
+        state.particles = [];
+        if (preset === 'galaxy') {
+          state.gravity = 0;
+          state.size = 5;
+          state.bounce = 0.92;
+          state.trailLevel = 4;
+          state.creaturesMode = false;
+          setPalette('ocean');
+          for (let i = 0; i < 140; i++) {
+            const angle = i * 0.22;
+            const dist = 30 + i * 1.1;
+            const x = width / 2 + Math.cos(angle) * dist * 0.8;
+            const y = height / 2 + Math.sin(angle) * dist * 0.8;
+            createParticle(x, y, -Math.sin(angle) * 2.8, Math.cos(angle) * 2.8);
+          }
+        } else if (preset === 'sandstorm') {
+          state.gravity = 0.28;
+          state.size = 4;
+          state.bounce = 0.65;
+          state.trailLevel = 2;
+          state.creaturesMode = false;
+          setPalette('sand');
+          for (let i = 0; i < 180; i++) {
+            createParticle(Math.random() * width, Math.random() * height * 0.5, (Math.random() - 0.5) * 10, Math.random() * 2);
+          }
+        } else if (preset === 'fireworks') {
+          state.gravity = 0.10;
+          state.size = 5;
+          state.bounce = 0.85;
+          state.trailLevel = 5;
+          state.creaturesMode = false;
+          setPalette('cyber');
+          spawnBurst(width * 0.35, height * 0.4, 55, 8);
+          spawnBurst(width * 0.65, height * 0.45, 55, 8);
+        } else if (preset === 'creatures') {
+          state.gravity = 0.12;
+          state.size = 10;
+          state.bounce = 0.82;
+          state.trailLevel = 2;
+          state.creaturesMode = true;
+          setPalette('rainbow');
+          spawnBurst(width / 2, height / 2, 45, 7);
+        }
+        creaturesBtn.textContent = state.creaturesMode ? 'מצב: חוליקים חיים 👀' : 'מצב: אבק זוהר ✨';
+        syncSlidersUI();
+        playTone(580, 0.12, 'triangle', 0.07);
+      });
+    });
+
+
+    // --- Panel 4: Fictional Articles & Lecture Quotes ---
+    const FICTIONAL_ARTICLES = [
+      {
+        title: 'החוק השלישי של שימור החוליקיות במערכות סגורות',
+        author: 'פרופ׳ דן זרחין',
+        year: '1998',
+        summary: 'מחקר חלוצי שפורסם לראשונה בגיליון הסתיו של כתב העת הבדיוני לחלקיקים דיגיטליים, ובו טען פרופ׳ זרחין כי חוליקים אינם נעלמים או מאבדים אנרגיה כשהם מתנגשים בקיר המסך. באמצעות תצפיות של אלפי שעות על נחילים בצפיפות גבוהה, הוכח כי כל התנגשות בקיר ממירה חלק מהתנופה הקינטית לרטט אור פנימי ולגירוי של מערכת העיניים המיקרוסקופית. המסקנה המרכזית של המאמר הייתה שאפילו כאשר החוליק נראה נח על הרצפה, הגרעין שלו ממשיך לפעום ולהמתין לקליק הבא או לשינוי הכבידה שיחזיר אותו לריחוף מלא.'
+      },
+      {
+        title: 'איך מערבולת אחת שינתה את תיאוריית האבק הזוהר',
+        author: 'ד״ר נגה אבן-חול',
+        year: '2011',
+        summary: 'במשך יותר מעשור סברו חוקרי החוליקים כי המעבר ממצב "אבק זוהר" למצב "חוליקים חיים" הוא שינוי קוסמטי בלבד. אולם בסדרת ניסויים מרתקת שערכה ד״ר נגה אבן-חול במעבדת הדמיון, התגלה כי בעת הפעלת כלי המערבולת, חוליקים בעלי עיניים פקוחות מתארגנים במבנה ספירלי מסודר מהר יותר ב-14% לעומת חלקיקים חסרי עיניים. ד״ר אבן-חול הציעה כי האישונים הזעירים משמשים למעשה כחיישני כיוון זעירים המודדים את תנועת השכנים בנחיל ומתאמים את מסלול הסיבוב בזמן אמת.'
+      },
+      {
+        title: 'על תזונה מגנטית והתנהגות קבוצתית אצל נחילים צעירים',
+        author: 'אלון גלעד-פרידמן',
+        year: '2019',
+        summary: 'סקירה בדיונית מקיפה שבחנה כיצד כלי ה"משיכה" וכלי ה"דחייה" משפיעים על הדינמיקה החברתית של חוליקי סייבר ואוקיינוס. החוקר עקב אחר 120 חוליקים שנוצרו בפיצוץ מרכזי אחד, ומצא כי חשיפה ממושכת למשיכה מגנטית יוצרת "צפיפות ליבה" שבה החוליקים מחליפים ביניהם אותות צליל בתדרים שבין 440 ל-680 הרץ. כאשר משחררים בפתאומיות את שדה המשיכה ומפעילים דחייה, הנחיל מתפזר בדפוס כוכב סימטרי להפליא שנשמר לאורך שניות ארוכות.'
+      },
+      {
+        title: 'כרוניקה של אפס כבידה: מבט מיקרוסקופי לתוך גרעין החוליק',
+        author: 'ד״ר תמר קדמי',
+        year: '2024',
+        summary: 'מאמר זה פותח חלון נדיר אל המבנה התאי של החוליק בהגדלה של פי 200. ד״ר קדמי תיעדה טבעת תהודה פנימית המסתובבת סביב מרכז החוליק בקצב קבוע, ושתי בועיות אנרגיה המגיבות מיידית להחלפת פלטת הצבעים. עוד נמצא כי בתנאי אפס כבידה מוחלטים, טבעת התהודה מתרחבת ב-18% ומאפשרת לחוליק לשמור על שובל ארוך במיוחד מבלי לאבד מהירות, ממצא שהוביל לפיתוח פקודות התנאי "אם-אז" בתכנות בקליקים.'
+      }
+    ];
+
+    const LECTURE_QUOTES = [
+      {
+        quote: '״אל תסתכלו על החוליק כעל נקודה פשוטה וצבעונית על המסך — כל חוליק הוא יקום קטן עם תנופה, היסטוריה, כיוון ומבט משלו, שרק מחכה לקליק הראשון שלכם כדי להתעורר לחיים. כשאתם מושכים או דוחפים אותו, אתם לא רק מזיזים פיקסלים, אתם מנהלים דיאלוג שלם עם פיזיקה חיה.״',
+        speaker: 'פרופ׳ אמיר שדה',
+        place: 'האודיטוריום המרכזי למדעי המחשב, חיפה',
+        year: '2007'
+      },
+      {
+        quote: '״ברגע שהבנו שאפשר לקחת פעולות פשוטות כמו יצירה, המתנה, מערבולת ותנאי של אם-אז, ולחבר אותן בקליק אחד לתסריט חי — המדע של החוליקים הפסיק להיות נוסחה יבשה על הלוח והפך לכלי נגינה יצירתי שכל אחד יכול להלחין בו תנועה וצבע.״',
+        speaker: 'ד״ר מיכל רז-שחר',
+        place: 'כנס החדשנות והיצירה הדיגיטלית, תל אביב',
+        year: '2016'
+      },
+      {
+        quote: '״כשהכבידה מתהפכת בפתאומיות באמצע הניסוי והעולם מתהפך על ראשו, בני האדם מחפשים מיד במה להיאחז. החוליקים, לעומת זאת, פשוט מתקפלים, קופצים אל התקרה בחיוך של שני אישונים קטנים, וממציאים בתוך שנייה מסלול ריקוד חדש לגמרי.״',
+        speaker: 'יונתן בר-אור',
+        place: 'מצפה הכוכבים והרוח, מצפה רמון',
+        year: '2021'
+      },
+      {
+        quote: '״תנו לי מיקרוסקופ בהגדלה של פי מאתיים, חוליק זהוב אחד שזה עתה נולד מפיצוץ מרכזי, ושלוש שניות של שקט במעבדה — ואני מבטיחה להראות לכם בטבעת הגרעין שלו את כל תולדות האור, הקצב והקפיציות ביקום הדיגיטלי.״',
+        speaker: 'פרופ׳ הילה נוימן',
+        place: 'הפקולטה למדעי הדמיון והאמנות, ירושלים',
+        year: '2025'
+      }
+    ];
+
+    const articlesListEl = document.getElementById('articles-list');
+    const lecturesListEl = document.getElementById('lectures-list');
+    const subtabArticles = document.getElementById('subtab-articles');
+    const subtabLectures = document.getElementById('subtab-lectures');
+
+    function renderArticlesAndLectures() {
+      articlesListEl.innerHTML = FICTIONAL_ARTICLES.map((art) => `
+        <article class="p-3 rounded-xl bg-slate-900/85 border border-slate-800 hover:border-amber-500/40 transition">
+          <div class="flex items-start justify-between gap-2">
+            <h3 class="text-xs font-bold text-amber-300">${art.title}</h3>
+            <span class="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-200 text-[10px] font-mono shrink-0">${art.year}</span>
+          </div>
+          <div class="text-[11px] text-slate-400 mt-1">מאת: <strong class="text-slate-200">${art.author}</strong> • שנת פרסום: ${art.year}</div>
+          <p class="text-[11px] text-slate-300 mt-2 leading-relaxed">${art.summary}</p>
+        </article>
+      `).join('');
+
+      lecturesListEl.innerHTML = LECTURE_QUOTES.map((q) => `
+        <blockquote class="p-3 rounded-xl bg-slate-900/85 border border-slate-800 hover:border-indigo-500/40 transition">
+          <p class="text-xs font-medium text-indigo-200 leading-relaxed">${q.quote}</p>
+          <footer class="mt-2 pt-2 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-1 text-[11px] text-slate-400">
+            <span>דובר: <strong class="text-slate-200">${q.speaker}</strong></span>
+            <span>📍 ${q.place} • 🗓️ ${q.year}</span>
+          </footer>
+        </blockquote>
+      `).join('');
+    }
+
+    subtabArticles.addEventListener('click', () => {
+      subtabArticles.className = 'flex-1 py-1.5 rounded-lg bg-amber-500 text-slate-950 transition';
+      subtabLectures.className = 'flex-1 py-1.5 rounded-lg text-slate-300 hover:bg-slate-800 transition';
+      articlesListEl.classList.remove('hidden');
+      lecturesListEl.classList.add('hidden');
+    });
+
+    subtabLectures.addEventListener('click', () => {
+      subtabLectures.className = 'flex-1 py-1.5 rounded-lg bg-amber-500 text-slate-950 transition';
+      subtabArticles.className = 'flex-1 py-1.5 rounded-lg text-slate-300 hover:bg-slate-800 transition';
+      lecturesListEl.classList.remove('hidden');
+      articlesListEl.classList.add('hidden');
+    });
+
+    // --- Panel 5: Microscope & Holik Inspector ---
+    const SPECIES_INFO = {
+      sand: {
+        name: 'חוליק זהב קלאסי (Holik Aurum)',
+        desc: 'הסוג הנפוץ והידידותי ביותר. ניזון מקליקים מהירים ומגיב היטב לכבידה מתונה. תאי המעטפת שלו פולטים זוהר חם ומרגיע.'
+      },
+      cyber: {
+        name: 'חוליק ניאון סייבר (Holik Neonis)',
+        desc: 'מין אנרגטי במיוחד בעל טעינה חשמלית גבוהה. מפורסם בזכות השובלים הזוהרים והתגובה המיידית לפקודות קליקוד.'
+      },
+      ocean: {
+        name: 'חוליק אוקיינוס עמוק (Holik Aquaris)',
+        desc: 'סוג רגוע וזורם המותאם לסביבות של אפס כבידה ומערבולות איטיות. בעל גרעין קירור כחול.'
+      },
+      sunset: {
+        name: 'חוליק שקיעה תרמי (Holik Solaris)',
+        desc: 'זן חמים בעל קפיציות גבוהה במיוחד מהקירות. משנה גוון בעת תאוצה פתאומית.'
+      },
+      rainbow: {
+        name: 'חוליק קשת קוונטי (Holik Spectrum)',
+        desc: 'מין נדיר המכיל ספקטרום צבעים משתנה. פעיל מאוד במצב מושבה ומגיב בסקרנות לסמן העכבר.'
+      }
+    };
+
+    const selectHolikEl = document.getElementById('select-holik');
+    const sliderZoom = document.getElementById('slider-zoom');
+    const microCanvas = document.getElementById('microscope-canvas');
+    const microCtx = microCanvas.getContext('2d');
+    const microEmptyEl = document.getElementById('microscope-empty');
+    const specificInfoEl = document.getElementById('holik-specific-info');
+    const speciesInfoEl = document.getElementById('holik-species-info');
+    let microZoom = 80;
+
+    sliderZoom.addEventListener('input', (e) => {
+      microZoom = parseInt(e.target.value, 10);
+      document.getElementById('val-zoom').textContent = microZoom;
+      document.getElementById('val-zoom-label').textContent = microZoom + 'x';
+    });
+
+    function refreshHolikSelector() {
+      const currentVal = selectedHolikId;
+      selectHolikEl.innerHTML = '';
+      if (state.particles.length === 0) {
+        selectHolikEl.innerHTML = '<option value="">אין חוליקים על הבמה</option>';
+        selectedHolikId = null;
+        microEmptyEl.classList.remove('hidden');
+        specificInfoEl.innerHTML = '<span class="col-span-2 text-slate-500">צרו חוליקים על הבמה כדי לצפות בנתונים.</span>';
+        speciesInfoEl.textContent = 'טרם נבחר סוג.';
+        return;
+      }
+      microEmptyEl.classList.add('hidden');
+      const list = state.particles.slice(0, 60);
+      if (!list.some((p) => p.id === currentVal)) {
+        selectedHolikId = list[0].id;
+      }
+      list.forEach((p) => {
+        const opt = document.createElement('option');
+        opt.value = p.id;
+        opt.textContent = `חוליק #${p.id} (גודל ${p.r.toFixed(1)}, צבע ${p.color})`;
+        if (p.id === selectedHolikId) opt.selected = true;
+        selectHolikEl.appendChild(opt);
+      });
+    }
+
+    selectHolikEl.addEventListener('change', (e) => {
+      selectedHolikId = parseInt(e.target.value, 10) || null;
+      playTone(620, 0.05, 'sine', 0.04);
+    });
+
+    document.getElementById('btn-spawn-micro-holik').addEventListener('click', () => {
+      createParticle(width / 2, height / 2, (Math.random() - 0.5) * 6, (Math.random() - 0.5) * 6);
+      const newest = state.particles[state.particles.length - 1];
+      if (newest) {
+        selectedHolikId = newest.id;
+        refreshHolikSelector();
+        playTone(640, 0.08, 'sine', 0.06);
+      }
+    });
+
+    document.getElementById('btn-pick-random-holik').addEventListener('click', () => {
+      if (state.particles.length === 0) return;
+      const rand = state.particles[Math.floor(Math.random() * state.particles.length)];
+      selectedHolikId = rand.id;
+      refreshHolikSelector();
+      playTone(680, 0.07, 'triangle', 0.05);
+    });
+
+    function renderMicroscope() {
+      const rect = microCanvas.parentElement.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) return;
+      if (microCanvas.width !== Math.floor(rect.width) || microCanvas.height !== Math.floor(rect.height)) {
+        microCanvas.width = Math.floor(rect.width);
+        microCanvas.height = Math.floor(rect.height);
+      }
+      const mw = microCanvas.width;
+      const mh = microCanvas.height;
+      microCtx.clearRect(0, 0, mw, mh);
+
+      // Microscope reticle grid
+      microCtx.strokeStyle = 'rgba(34, 211, 238, 0.12)';
+      microCtx.lineWidth = 1;
+      for (let gx = 0; gx < mw; gx += 24) {
+        microCtx.beginPath(); microCtx.moveTo(gx, 0); microCtx.lineTo(gx, mh); microCtx.stroke();
+      }
+      for (let gy = 0; gy < mh; gy += 24) {
+        microCtx.beginPath(); microCtx.moveTo(0, gy); microCtx.lineTo(mw, gy); microCtx.stroke();
+      }
+      microCtx.strokeStyle = 'rgba(34, 211, 238, 0.25)';
+      microCtx.beginPath();
+      microCtx.arc(mw / 2, mh / 2, Math.min(mw, mh) * 0.42, 0, Math.PI * 2);
+      microCtx.stroke();
+
+      const p = state.particles.find((pt) => pt.id === selectedHolikId);
+      if (!p) {
+        microEmptyEl.classList.remove('hidden');
+        return;
+      }
+      microEmptyEl.classList.add('hidden');
+
+      const cx = mw / 2;
+      const cy = mh / 2;
+      const magR = Math.min(mh * 0.42, Math.max(10, p.r * (microZoom / 14)));
+
+      // Outer energy aura
+      const grad = microCtx.createRadialGradient(cx, cy, magR * 0.3, cx, cy, magR * 1.45);
+      grad.addColorStop(0, p.color);
+      grad.addColorStop(0.65, p.color + '88');
+      grad.addColorStop(1, 'transparent');
+      microCtx.fillStyle = grad;
+      microCtx.beginPath();
+      microCtx.arc(cx, cy, magR * 1.45, 0, Math.PI * 2);
+      microCtx.fill();
+
+      // Main cell membrane
+      microCtx.fillStyle = p.color;
+      microCtx.beginPath();
+      microCtx.arc(cx, cy, magR, 0, Math.PI * 2);
+      microCtx.fill();
+      microCtx.strokeStyle = 'rgba(255,255,255,0.45)';
+      microCtx.lineWidth = 2;
+      microCtx.stroke();
+
+      // Cellular organelles visible under microscope
+      const t = performance.now() * 0.002;
+      microCtx.strokeStyle = 'rgba(15, 23, 42, 0.35)';
+      microCtx.lineWidth = 1.5;
+      microCtx.beginPath();
+      microCtx.arc(cx, cy, magR * 0.58, t, t + Math.PI * 1.4);
+      microCtx.stroke();
+
+      microCtx.fillStyle = 'rgba(255, 255, 255, 0.25)';
+      microCtx.beginPath();
+      microCtx.arc(cx - magR * 0.28, cy + magR * 0.28, magR * 0.14, 0, Math.PI * 2);
+      microCtx.arc(cx + magR * 0.32, cy + magR * 0.22, magR * 0.10, 0, Math.PI * 2);
+      microCtx.fill();
+
+      // Eyes if creaturesMode
+      if (state.creaturesMode) {
+        const eyeOffX = magR * 0.34;
+        const eyeOffY = -magR * 0.14;
+        const eyeR = Math.max(3, magR * 0.18);
+        microCtx.fillStyle = '#ffffff';
+        microCtx.beginPath();
+        microCtx.arc(cx - eyeOffX, cy + eyeOffY, eyeR, 0, Math.PI * 2);
+        microCtx.arc(cx + eyeOffX, cy + eyeOffY, eyeR, 0, Math.PI * 2);
+        microCtx.fill();
+
+        const lookAngle = Math.atan2(p.vy, p.vx);
+        microCtx.fillStyle = '#0f172a';
+        microCtx.beginPath();
+        microCtx.arc(cx - eyeOffX + Math.cos(lookAngle) * eyeR * 0.35, cy + eyeOffY + Math.sin(lookAngle) * eyeR * 0.35, eyeR * 0.55, 0, Math.PI * 2);
+        microCtx.arc(cx + eyeOffX + Math.cos(lookAngle) * eyeR * 0.35, cy + eyeOffY + Math.sin(lookAngle) * eyeR * 0.35, eyeR * 0.55, 0, Math.PI * 2);
+        microCtx.fill();
+      }
+
+      // Live telemetry text
+      const speed = Math.hypot(p.vx, p.vy).toFixed(2);
+      const ageSec = Math.floor((Date.now() - (p.bornAt || Date.now())) / 1000);
+      specificInfoEl.innerHTML = `
+        <div>מזהה: <strong class="text-white">#${p.id}</strong></div>
+        <div>רדיוס: <strong class="text-white">${p.r.toFixed(1)}px</strong></div>
+        <div>מהירות: <strong class="text-emerald-300">${speed}</strong></div>
+        <div>גיל: <strong class="text-white">${ageSec} שנ׳</strong></div>
+        <div>מיקום: <strong class="text-white">(${Math.round(p.x)}, ${Math.round(p.y)})</strong></div>
+        <div>צבע: <span class="inline-block w-2.5 h-2.5 rounded-full align-middle ml-1" style="background:${p.color}"></span><strong class="font-mono text-white">${p.color}</strong></div>
+      `;
+
+      const sp = SPECIES_INFO[p.paletteType] || SPECIES_INFO.sand;
+      speciesInfoEl.innerHTML = `<div class="font-bold text-white mb-0.5">${sp.name}</div><div>${sp.desc}</div>`;
+    }
+
+    // --- Panel 6: Holik AI (Gemini API) ---
+    const GEMINI_API_KEY = 'AQ.Ab8RN6LIYvyYnY8TS0Cs6dCsAKSNfxMIBxYkp0ud3Qs6_NZIag';
+    const aiMessagesEl = document.getElementById('ai-messages');
+    const aiForm = document.getElementById('ai-form');
+    const aiInput = document.getElementById('ai-input');
+    const aiSendBtn = document.getElementById('ai-send');
+
+    const SITE_SYSTEM_PROMPT = `אתה "חוליק AI", עוזר חכם וידידותי בעברית בתוך אתר "קליקוד חוליקים".
+מידע על האתר והחוליקים:
+- חוליקים הם יצורים/חלקיקים זוהרים ואינטראקטיביים החיים על הבמה המרכזית.
+- כלים על הבמה (גם בקיצורי מקלדת 1-4): [1] הוספה (ציור חוליקים), [2] משיכה (מגנט), [3] דחייה (הדף), [4] מערבולת.
+- יש גם כפתורי פיצוץ מרכזי, ניקוי, גשם חוליקים, אפס כבידה, ומחווני כבידה, גודל, קפיציות ואורך שובל.
+- לשונית "קליקוד (תכנות בקליקים)" מאפשרת להרכיב תסריט מפקודות עם מספרים הניתנים לעריכה: צור/מחק/גשם חוליקים, פיצוץ, מערבולת, קפיצה, קביעת כבידה, נגינת צליל, חכה [N] שניות, ופקודת התנאי אם [...] אז [...].
+- לשונית "מאמרים והרצאות" מציגה מאמרים בדיוניים וציטוטים מהרצאות על חוליקים.
+- לשונית "סקירת חוליקים" מאפשרת לבחור חוליק ספציפי (או ללחוץ עליו בבמה), להגדיל אותו במיקרוסקופ עד 200x, ולראות מידע עליו ועל הסוג שלו.
+ענה בקצרה, בבהירות, ובעברית טבעית וידידותית.`;
+
+    function appendAiMessage(text, isUser = false, isError = false) {
+      const div = document.createElement('div');
+      div.className = isUser
+        ? 'p-2.5 rounded-xl bg-amber-500/20 border border-amber-500/30 text-amber-100 mr-6 leading-relaxed'
+        : isError
+          ? 'p-2.5 rounded-xl bg-rose-950/60 border border-rose-500/40 text-rose-200 ml-4 leading-relaxed'
+          : 'p-2.5 rounded-xl bg-indigo-950/60 border border-indigo-500/30 text-slate-200 ml-4 leading-relaxed whitespace-pre-wrap';
+      div.textContent = text;
+      aiMessagesEl.appendChild(div);
+      aiMessagesEl.scrollTop = aiMessagesEl.scrollHeight;
+      return div;
+    }
+
+    function generateLocalHolikReply(q) {
+      const text = q.toLowerCase();
+      const count = state.particles.length;
+      const g = Number(state.gravity).toFixed(2);
+      const palNames = { sand: 'חול זהב', cyber: 'ניאון סייבר', ocean: 'אוקיינוס', sunset: 'שקיעה', rainbow: 'קשת' };
+      const pal = palNames[state.palette] || state.palette;
+
+      if (text.includes('קליקוד') || text.includes('תכנות') || text.includes('אם') || text.includes('חכה') || text.includes('תסריט')) {
+        return `בלשונית "קליקוד (תכנות בקליקים)" אפשר להרכיב תסריט חי שפועל על הבמה! כרגע יש בתסריט שלך ${state.program.length} פקודות.\n\nאפשר להוסיף פקודות של חוליקים (צור, מחק, גשם, גודל), פיזיקה (פיצוץ, מערבולת, קפיצה, קבע/הפוך כבידה), מראה וצליל, וגם פקודות לוגיקה: "אם [...] אז [...]" ו-"חכה [N] שניות". בכל פקודה עם מספר אפשר ללחוץ על המספר ולשנות אותו, ואז ללחוץ על ▶ הרץ!`;
+      }
+      if (text.includes('מיקרוסקופ') || text.includes('סקירת') || text.includes('זום') || text.includes('סוג')) {
+        return `בלשונית "סקירת חוליקים" אפשר לבחור כל חוליק ספציפי מהרשימה (כרגע יש ${count} חוליקים על הבמה) או ליצור אחד חדש לבדיקה.\n\nבעזרת מחוון הזום אפשר להגדיל אותו מ-15x ועד 200x כדי לראות את טבעת התהודה הפנימית, המעטפת והעיניים שלו, וגם לקרוא את המהירות, המיקום, הגיל והמידע הכללי על הסוג שלו (${pal}).`;
+      }
+      if (text.includes('מאמר') || text.includes('הרצאה') || text.includes('ציטוט')) {
+        return `בלשונית "מאמרים והרצאות" תמצאו ארכיון בדיוני של 4 מאמרים מדעיים על חוליקים (כמו המחקר של פרופ׳ דן זרחין מ-1998 ושל ד״ר תמר קדמי מ-2024), וכן לשונית נפרדת של ציטוטים מלאים מהרצאות עם שם הדובר, המיקום והשנה!`;
+      }
+      if (text.includes('כלי') || text.includes('מקש') || text.includes('קיצור') || text.includes('משיכה') || text.includes('דחייה') || text.includes('מערבולת')) {
+        return `במעבדת החוליקים יש 4 כלים עיקריים שאפשר להחליף גם מהמקלדת בכל רגע:\n• מקש 1 — הוספה (יצירת חוליקים בגרירה)\n• מקש 2 — משיכה (שדה מגנטי שמושך לסמן)\n• מקש 3 — דחייה (הדף שמעיף חוליקים)\n• מקש 4 — מערבולת (סחרור מעגלי)\nבנוסף יש כפתור "פיצוץ מרכזי", "גשם חוליקים" ו-"אפס כבידה".`;
+      }
+      if (text.includes('מצב') || text.includes('כמה') || text.includes('עכשיו') || text.includes('סטטוס')) {
+        return `נכון לעכשיו יש על הבמה ${count} חוליקים בפלטת "${pal}", הכבידה מכוונת ל-${g}, ומצב העיניים (${state.creaturesMode ? 'חוליקים חיים' : 'אבק זוהר'}) פעיל.`;
+      }
+      if (text.includes('עולמות') || text.includes('מוכנים') || text.includes('גלקטית') || text.includes('סופת')) {
+        return `בלשונית "עולמות מוכנים" מחכות 4 סצנות מוכנות בלחיצה אחת: מערבולת גלקטית (אפס כבידה), סופת חוליקים, זיקוקי ניאון ומושבת החוליקים (עיניים גדולות שעוקבות אחרי הסמן).`;
+      }
+      return `חוליקים הם חלקיקים דיגיטליים חיים וזוהרים שאפשר ליצור, למשוך, לסחרר ולתכנת באתר "קליקוד חוליקים"! כרגע יש ${count} חוליקים על הבמה בפלטת "${pal}".\n\nאפשר לשאול אותי על כל חלק באתר: איך עובד קליקוד (תכנות בקליקים עם אם-אז והמתנה), איך לחקור חוליק במיקרוסקופ, על המאמרים וההרצאות, או על קיצורי המקשים 1–4.`;
+    }
+
+    async function askHolikAI(question) {
+      const q = question.trim();
+      if (!q) return;
+      appendAiMessage(q, true);
+      aiInput.value = '';
+      aiSendBtn.disabled = true;
+      aiSendBtn.classList.add('opacity-60');
+
+      const loadingEl = appendAiMessage('חוליק AI חושב...', false);
+
+      try {
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(GEMINI_API_KEY)}`;
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            system_instruction: { parts: [{ text: SITE_SYSTEM_PROMPT }] },
+            contents: [{ role: 'user', parts: [{ text: q }] }]
+          })
+        });
+        if (res.ok) {
+          const data = await res.json();
+          const reply = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+          if (reply) {
+            loadingEl.textContent = reply;
+            return;
+          }
+        }
+        loadingEl.textContent = generateLocalHolikReply(q);
+      } catch (err) {
+        loadingEl.textContent = generateLocalHolikReply(q);
+      } finally {
+        aiSendBtn.disabled = false;
+        aiSendBtn.classList.remove('opacity-60');
+      }
+    }
+
+    aiForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      askHolikAI(aiInput.value);
+    });
+
+    document.querySelectorAll('.ai-quick-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        askHolikAI(btn.dataset.q);
+      });
+    });
+
+    document.getElementById('btn-ai-clear').addEventListener('click', () => {
+      aiMessagesEl.innerHTML = '<div class="p-2.5 rounded-xl bg-indigo-950/60 border border-indigo-500/30 text-slate-200 leading-relaxed">שלום! אני <strong>חוליק AI</strong> המופעל על ידי Gemini. אשמח לענות על כל שאלה לגבי החוליקים או האתר!</div>';
+    });
+
+    // Init articles/lectures content
+    renderArticlesAndLectures();
+
+    window.addEventListener('resize', resizeCanvas);
+    window.addEventListener('load', () => {
+      resizeCanvas();
+      syncSlidersUI();
+      renderProgram();
+      spawnBurst(width / 2, height / 2, 65, 7.5);
+      if (animId) cancelAnimationFrame(animId);
+      animId = requestAnimationFrame(drawFrame);
+    });
+  </script>
+</body>
+</html>

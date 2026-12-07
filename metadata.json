@@ -1,0 +1,6 @@
+{
+  "name": "קליקוד חוליקים — מעבדת קוד, חול וחלקיקים",
+  "description": "מעבדה אינטראקטיבית לסימולציית חוליקים, תכנות בקליקים, מיקרוסקופ מדעי, ארכיון מחקרים, תולדות החוליקים ובינה מלאכותית חיה.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,234 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  computeProximityLinks,
+  evaluateIfCondition,
+  formatHolikOptionLabel,
+  generateHolikIdentity,
+  getHolikSpeciesInfo,
+  HOLIK_SPECIES,
+  sanitizeClickodeProgram,
+} from './holikIdentity';
+import { getVideoDimensions, normalizeBattleChoreography } from './battleDirector';
+import {
+  AUTHORIZED_OWNER_EMAIL,
+  extractPlainTextFromDoc,
+  formatArticleForDocAppend,
+  formatDocHeaderText,
+  getDocAppendIndex,
+  isAuthorizedOwnerEmail,
+  parseArticlesFromDocText,
+} from './googleDocsParser';
+import { getMicroscopeDetailState, MICROSCOPE_DEPTH_STAGES } from './microscopeLod';
+import { ACADEMIC_ARTICLES } from '../data/articles';
+
+test('generateHolikIdentity assigns one of 3 species, unique individual subspecies, Latin name, and fixed ageDays', () => {
+  const a = generateHolikIdentity(1, 0.1234);
+  const b = generateHolikIdentity(2, 0.1234);
+  const c = generateHolikIdentity(3, 0.5678);
+
+  assert.match(a.holikCode, /^[a-z]{4,9}\.\d{2}_\d{2}$/);
+  assert.match(c.holikCode, /^[a-z]{4,9}\.\d{2}_\d{2}$/);
+  assert.notEqual(a.holikCode, c.holikCode);
+
+  const validSpeciesIds = new Set(HOLIK_SPECIES.map((s) => s.id));
+  assert.ok(validSpeciesIds.has(a.speciesId));
+  assert.ok(validSpeciesIds.has(b.speciesId));
+  assert.ok(validSpeciesIds.has(c.speciesId));
+
+  // Individual subspecies must be distinct for each Holik
+  assert.notEqual(a.subspeciesName, b.subspeciesName);
+  assert.notEqual(a.subspeciesLatin, b.subspeciesLatin);
+  assert.notEqual(b.subspeciesName, c.subspeciesName);
+  assert.match(a.subspeciesName, /זן #1/);
+  assert.match(b.subspeciesName, /זן #2/);
+
+  assert.ok(Number.isInteger(a.ageDays));
+  assert.ok(a.ageDays >= 1 && a.ageDays <= 365);
+
+  const parts = a.scientificName.split(' ');
+  assert.equal(parts.length, 2);
+});
+
+test('formatHolikOptionLabel produces simple accessible Hebrew label without technical codes', () => {
+  assert.equal(formatHolikOptionLabel(1), 'חוליק #1');
+  assert.equal(formatHolikOptionLabel(42), 'חוליק #42');
+});
+
+test('HOLIK_SPECIES defines exactly 3 distinct species and getHolikSpeciesInfo resolves each accurately', () => {
+  assert.equal(HOLIK_SPECIES.length, 3);
+  assert.equal(getHolikSpeciesInfo('aurum').id, 'aurum');
+  assert.equal(getHolikSpeciesInfo('vortex').id, 'vortex');
+  assert.equal(getHolikSpeciesInfo('umbra').id, 'umbra');
+  assert.match(getHolikSpeciesInfo('aurum').name, /חוליק זהב/);
+  assert.match(getHolikSpeciesInfo('vortex').name, /חוליק מערבולת/);
+  assert.match(getHolikSpeciesInfo('umbra').name, /חוליק צללים/);
+});
+
+test('computeProximityLinks returns links only for nearby distinct particles within maxDist', () => {
+  const particles = [
+    { x: 100, y: 100 },
+    { x: 120, y: 100 },
+    { x: 400, y: 400 },
+  ];
+  const links = computeProximityLinks(particles, 50, 3);
+  assert.equal(links.length, 1);
+  assert.equal(links[0].i, 0);
+  assert.equal(links[0].j, 1);
+  assert.ok(links[0].intensity > 0.5 && links[0].intensity < 1);
+});
+
+test('evaluateIfCondition evaluates particle counts, gravity, and eyes state accurately', () => {
+  assert.equal(
+    evaluateIfCondition('count_gt', 50, { particleCount: 65, gravity: 0.12, creaturesMode: true }),
+    true
+  );
+  assert.equal(
+    evaluateIfCondition('count_lt', 50, { particleCount: 65, gravity: 0.12, creaturesMode: true }),
+    false
+  );
+  assert.equal(
+    evaluateIfCondition('gravity_zero', undefined, { particleCount: 10, gravity: 0, creaturesMode: false }),
+    true
+  );
+  assert.equal(
+    evaluateIfCondition('gravity_neg', undefined, { particleCount: 10, gravity: -0.1, creaturesMode: false }),
+    true
+  );
+});
+
+test('sanitizeClickodeProgram validates and filters blocks safely', () => {
+  const parsed = sanitizeClickodeProgram([
+    { cmd: 'spawnN', num: 30 },
+    { cmd: 'invalidCmd', num: 99 },
+    { cmd: 'ifThen', cond: 'count_gt', num: 50, thenCmd: 'burst' },
+  ]);
+  assert.ok(parsed);
+  assert.equal(parsed.length, 2);
+  assert.equal(parsed[0].cmd, 'spawnN');
+  assert.equal(parsed[1].cmd, 'ifThen');
+  assert.equal(sanitizeClickodeProgram('not-an-array'), null);
+});
+
+test('battleDirector returns accurate 16:9 and 9:16 dimensions and normalizes AI choreography', () => {
+  assert.deepEqual(getVideoDimensions('16:9'), { width: 800, height: 450 });
+  assert.deepEqual(getVideoDimensions('9:16'), { width: 450, height: 800 });
+
+  const normalized = normalizeBattleChoreography({
+    title: 'קרב תהום הביט',
+    entityType: 'skull',
+    holikColor: '#22d3ee',
+    enemyColor: 'not-a-hex',
+    accentColor: '#f59e0b',
+    acts: [
+      { caption: 'מערכה 1', intensity: 1.5, formation: 'vortex', enemyAction: 'שאגת אופל' },
+    ],
+  });
+  assert.ok(normalized);
+  assert.equal(normalized.entityType, 'skull');
+  assert.equal(normalized.holikColor, '#22d3ee');
+  assert.equal(normalized.enemyColor, '#e11d48');
+  assert.equal(normalized.acts[0].intensity, 1);
+  assert.equal(normalizeBattleChoreography({ acts: [] }), null);
+});
+
+test('googleDocsParser extracts text, computes safe append index, and round-trips Hebrew articles', () => {
+  const header = formatDocHeaderText('ארכיון מאמרי חוליקים');
+  const articleBlock = formatArticleForDocAppend(
+    {
+      title: 'תופעת ההילה המגנטית',
+      author: 'ד״ר דן',
+      institution: 'מכון החול',
+      year: '2026',
+      abstract: 'חוליקים מתלכדים תחת משיכה.',
+      methodology: 'מדידת 60 פריימים בשנייה.',
+      findings: 'נמצא קשר בין קרבה להילה.',
+      conclusions: 'מומלץ להפעיל מערבולת מדי פעם.',
+    },
+    false
+  );
+
+  const doc = {
+    documentId: 'doc-123456789',
+    body: {
+      content: [
+        { startIndex: 1, endIndex: 10, paragraph: { elements: [{ textRun: { content: header } }] } },
+        { startIndex: 10, endIndex: 150, paragraph: { elements: [{ textRun: { content: articleBlock } }] } },
+      ],
+    },
+  };
+
+  assert.equal(getDocAppendIndex(doc), 149);
+  assert.equal(getDocAppendIndex(null), 1);
+
+  const plain = extractPlainTextFromDoc(doc);
+  const parsed = parseArticlesFromDocText(plain, doc.documentId);
+  assert.equal(parsed.length, 1);
+  assert.equal(parsed[0].title, 'תופעת ההילה המגנטית');
+  assert.equal(parsed[0].author, 'ד״ר דן');
+  assert.equal(parsed[0].abstract, 'חוליקים מתלכדים תחת משיכה.');
+
+  const freeParsed = parseArticlesFromDocText('מחקר חופשי חדש\nתצפית ישירה על חוליק זהב.', 'doc-free');
+  assert.equal(freeParsed.length, 1);
+  assert.equal(freeParsed[0].title, 'מחקר חופשי חדש');
+});
+
+test('isAuthorizedOwnerEmail grants article write access only to the owner account', () => {
+  assert.equal(isAuthorizedOwnerEmail(AUTHORIZED_OWNER_EMAIL), true);
+  assert.equal(isAuthorizedOwnerEmail('  COMPLOO.SH@Gmail.com '), true);
+  assert.equal(isAuthorizedOwnerEmail('guest@gmail.com'), false);
+  assert.equal(isAuthorizedOwnerEmail('comploo.sh@evil.com'), false);
+  assert.equal(isAuthorizedOwnerEmail(null), false);
+  assert.equal(isAuthorizedOwnerEmail(''), false);
+});
+
+test('getMicroscopeDetailState reveals progressive biological layers as zoom increases', () => {
+  assert.equal(MICROSCOPE_DEPTH_STAGES.length, 5);
+
+  const macro = getMicroscopeDetailState(20);
+  assert.equal(macro.stage, 1);
+  assert.equal(macro.membraneAlpha, 0);
+  assert.equal(macro.organellesAlpha, 0);
+  assert.equal(macro.nucleusAlpha, 0);
+  assert.equal(macro.quantumDnaAlpha, 0);
+
+  const membrane = getMicroscopeDetailState(60);
+  assert.equal(membrane.stage, 2);
+  assert.ok(membrane.membraneAlpha > 0.7);
+  assert.equal(membrane.organellesAlpha, 0);
+
+  const organelles = getMicroscopeDetailState(100);
+  assert.equal(organelles.stage, 3);
+  assert.equal(organelles.membraneAlpha, 1);
+  assert.ok(organelles.organellesAlpha > 0.7);
+  assert.equal(organelles.nucleusAlpha, 0);
+
+  const nucleus = getMicroscopeDetailState(145);
+  assert.equal(nucleus.stage, 4);
+  assert.equal(nucleus.organellesAlpha, 1);
+  assert.ok(nucleus.nucleusAlpha > 0.7);
+  assert.equal(nucleus.quantumDnaAlpha, 0);
+
+  const quantum = getMicroscopeDetailState(195);
+  assert.equal(quantum.stage, 5);
+  assert.equal(quantum.membraneAlpha, 1);
+  assert.equal(quantum.organellesAlpha, 1);
+  assert.equal(quantum.nucleusAlpha, 1);
+  assert.equal(quantum.quantumDnaAlpha, 1);
+});
+
+test('ACADEMIC_ARTICLES includes 3 scholarly articles by Greek philosophers from ~2000 years ago', () => {
+  assert.equal(ACADEMIC_ARTICLES.length, 7);
+  const ancientGreek = ACADEMIC_ARTICLES.filter((a) => a.year.includes('לפני כ-2,000 שנה'));
+  assert.equal(ancientGreek.length, 3);
+  for (const art of ancientGreek) {
+    assert.ok(art.title.length > 10);
+    assert.ok(art.author.length > 4);
+    assert.ok(art.abstract.length > 50);
+    assert.ok(art.methodology.length > 50);
+    assert.ok(art.findings.length > 50);
+    assert.ok(art.conclusions.length > 50);
+  }
+});
+
+
