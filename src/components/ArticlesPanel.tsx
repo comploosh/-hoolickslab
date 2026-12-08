@@ -53,8 +53,30 @@ const SAMPLE_NEW_ARTICLE: NewArticleInput = {
     'יש לאפשר לחוליקים מנוחת כבידה קצרה לאחר מערבולת כדי למנוע סנוור מדעי מופרז.',
 };
 
-export const ArticlesPanel: React.FC = () => {
-  const [subtab, setSubtab] = useState<'articles' | 'lectures' | 'docs'>('articles');
+export type ArticlesSubtab = 'articles' | 'lectures' | 'docs';
+
+interface ArticlesPanelProps {
+  isDocsUnlocked?: boolean;
+  subtab?: ArticlesSubtab;
+  onChangeSubtab?: (tab: ArticlesSubtab) => void;
+}
+
+export const ArticlesPanel: React.FC<ArticlesPanelProps> = ({
+  isDocsUnlocked = false,
+  subtab: controlledSubtab,
+  onChangeSubtab,
+}) => {
+  const [internalSubtab, setInternalSubtab] = useState<ArticlesSubtab>('articles');
+  const rawSubtab = controlledSubtab ?? internalSubtab;
+  const subtab: ArticlesSubtab = !isDocsUnlocked && rawSubtab === 'docs' ? 'articles' : rawSubtab;
+  const setSubtab = (next: ArticlesSubtab) => {
+    if (!isDocsUnlocked && next === 'docs') return;
+    if (onChangeSubtab) {
+      onChangeSubtab(next);
+    } else {
+      setInternalSubtab(next);
+    }
+  };
   const [selectedArticleId, setSelectedArticleId] = useState<string>(ACADEMIC_ARTICLES[0].id);
 
   // Google Workspace Auth & Docs state (access token is kept strictly in memory via workspaceAuth)
@@ -152,6 +174,7 @@ export const ArticlesPanel: React.FC = () => {
   );
 
   useEffect(() => {
+    if (!isDocsUnlocked) return;
     const unsubscribe = initAuth(
       (authedUser, token) => {
         setUser(authedUser);
@@ -174,7 +197,7 @@ export const ArticlesPanel: React.FC = () => {
       authSessionSeqRef.current += 1;
       unsubscribe();
     };
-  }, [loadWorkspaceData]);
+  }, [isDocsUnlocked, loadWorkspaceData]);
 
   const handleGoogleLogin = async () => {
     const seq = ++authSessionSeqRef.current;
@@ -382,10 +405,14 @@ export const ArticlesPanel: React.FC = () => {
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800/80 pb-4">
         <div>
           <h2 className="text-xl sm:text-2xl font-extrabold text-white">
-            📚 מאמרים והרצאות — הארכיון האקדמי ו-Google Docs
+            {isDocsUnlocked
+              ? '📚 מאמרים והרצאות — הארכיון האקדמי ו-Google Docs'
+              : '📚 מאמרים והרצאות — הארכיון האקדמי'}
           </h2>
           <p className="text-xs sm:text-sm text-slate-400 mt-1">
-            מחקרים עמיתים, ציטוטים מסימפוזיונים וניהול קובץ מאמרים אישי ב-Google Docs
+            {isDocsUnlocked
+              ? 'מחקרים עמיתים, ציטוטים מסימפוזיונים וניהול קובץ מאמרים אישי ב-Google Docs'
+              : 'מחקרים עמיתים, תצפיות מעבדה וציטוטים מסימפוזיונים'}
           </p>
         </div>
         <div className="flex flex-wrap gap-1.5 bg-slate-950/70 p-1 rounded-xl border border-slate-800 text-xs font-bold">
@@ -413,52 +440,25 @@ export const ArticlesPanel: React.FC = () => {
           >
             🎙️ ציטוטים מהרצאות
           </button>
-          <button
-            id="subtab-google-docs"
-            type="button"
-            onClick={() => setSubtab('docs')}
-            className={`px-3.5 py-2 rounded-lg transition cursor-pointer ${
-              subtab === 'docs'
-                ? 'bg-sky-500 text-slate-950'
-                : 'text-sky-200 hover:bg-slate-800'
-            }`}
-          >
-            📝 קובץ Google Docs
-          </button>
+          {isDocsUnlocked && (
+            <button
+              id="subtab-google-docs"
+              type="button"
+              onClick={() => setSubtab('docs')}
+              className={`px-3.5 py-2 rounded-lg transition cursor-pointer ${
+                subtab === 'docs'
+                  ? 'bg-sky-500 text-slate-950'
+                  : 'text-sky-200 hover:bg-slate-800'
+              }`}
+            >
+              📝 קובץ Google Docs
+            </button>
+          )}
         </div>
       </div>
 
       {subtab === 'articles' && (
         <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-xl bg-sky-950/35 border border-sky-500/25 text-xs">
-            <div className="text-sky-100">
-              {isOwner && loadedDoc ? (
-                <span>
-                  מחובר כבעלים לקובץ Google Docs:{' '}
-                  <strong className="text-sky-300">{loadedDoc.title}</strong> ({loadedDoc.articles.length}{' '}
-                  מאמרים מסונכרנים)
-                </span>
-              ) : !needsAuth && !isOwner ? (
-                <span>
-                  🔒 מצב קריאה בלבד — הוספת מאמרים חדשים מוגבלת לחשבון הבעלים ({AUTHORIZED_OWNER_EMAIL})
-                </span>
-              ) : (
-                <span>
-                  🔒 הוספת מאמרים לקובץ Google Docs זמינה לחשבון הבעלים ({AUTHORIZED_OWNER_EMAIL}) בלבד
-                </span>
-              )}
-            </div>
-            {(isOwner || needsAuth) && (
-              <button
-                type="button"
-                onClick={() => setSubtab('docs')}
-                className="px-3 py-1.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold transition cursor-pointer"
-              >
-                {isOwner && loadedDoc ? '➕ הוסף מאמר ל-Docs' : '🔐 התחברות בעלים ל-Google Docs'}
-              </button>
-            )}
-          </div>
-
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
             {/* Paper Index */}
             <div className="lg:col-span-4 space-y-2.5">
@@ -570,7 +570,7 @@ export const ArticlesPanel: React.FC = () => {
         </div>
       )}
 
-      {subtab === 'docs' && (
+      {isDocsUnlocked && subtab === 'docs' && (
         <div id="panel-google-docs" className="space-y-5">
           {errorMessage && (
             <div

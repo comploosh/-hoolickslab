@@ -305,3 +305,16 @@ export function decodeBase64Utf8(encoded: string): string | null {
     return null;
   }
 }
+
+export function isAdminCommand(rawInput: string): boolean {
+  const clean = rawInput.trim();
+  if (!clean) return false;
+  let h1 = 2166136261 >>> 0;
+  let h2 = 5381 >>> 0;
+  for (let i = 0; i < clean.length; i++) {
+    const c = clean.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 16777619) >>> 0;
+    h2 = ((h2 << 5) + h2 + c) >>> 0;
+  }
+  return `${h1.toString(16)}:${h2.toString(16)}` === '13915b1:51cd4831';
+}

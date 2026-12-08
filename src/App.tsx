@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AiChatPanel } from './components/AiChatPanel';
-import { ArticlesPanel } from './components/ArticlesPanel';
+import { ArticlesPanel, type ArticlesSubtab } from './components/ArticlesPanel';
 import { ClickodePanel } from './components/ClickodePanel';
+import { GoogleSignInButton } from './components/GoogleSignInButton';
 import { Header } from './components/Header';
 import { HistoryPanel } from './components/HistoryPanel';
 import { MicroscopePanel } from './components/MicroscopePanel';
@@ -17,12 +18,14 @@ import type {
   ToolId,
 } from './types/holik';
 import { getMuted, initAudio, playTone, setMuted } from './utils/audio';
+import { AUTHORIZED_OWNER_EMAIL, isAuthorizedOwnerEmail } from './utils/googleDocsParser';
 import {
   decodeBase64Utf8,
   evaluateIfCondition,
   generateHolikIdentity,
   sanitizeClickodeProgram,
 } from './utils/holikIdentity';
+import { clearCachedAccessToken, googleSignIn } from './utils/workspaceAuth';
 
 const MAX_PARTICLES = 450;
 const FULLSCREEN_TABS: TabId[] = ['articles', 'microscope', 'history', 'ai'];
@@ -76,6 +79,12 @@ export default function App() {
   });
   const [isRunningProgram, setIsRunningProgram] = useState(false);
   const [activeCmdIndex, setActiveCmdIndex] = useState(-1);
+
+  const [isDocsUnlocked, setIsDocsUnlocked] = useState(false);
+  const [articlesSubtab, setArticlesSubtab] = useState<ArticlesSubtab>('articles');
+  const [isAdminAuthOpen, setIsAdminAuthOpen] = useState(false);
+  const [isAdminLoggingIn, setIsAdminLoggingIn] = useState(false);
+  const [adminAuthError, setAdminAuthError] = useState<string | null>(null);
 
   const particlesRef = useRef<HolikParticle[]>([]);
   const nextHolikIdRef = useRef(1);
@@ -195,6 +204,7 @@ export default function App() {
   // Keyboard shortcuts 1-4 for tools
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (isAdminAuthOpen) return;
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const tag = document.activeElement ? document.activeElement.tagName : '';
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
@@ -207,7 +217,19 @@ export default function App() {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, []);
+  }, [isAdminAuthOpen]);
+
+  // Escape closes admin authentication dialog
+  useEffect(() => {
+    if (!isAdminAuthOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isAdminLoggingIn) {
+        setIsAdminAuthOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isAdminAuthOpen, isAdminLoggingIn]);
 
   const handleChangePalette = useCallback(
     (nextPalette: PaletteId, silent = false) => {
@@ -489,6 +511,35 @@ export default function App() {
     playTone(460, 0.05, 'sine', 0.04);
   };
 
+  const handleAdminGoogleSignIn = async () => {
+    setIsAdminLoggingIn(true);
+    setAdminAuthError(null);
+    try {
+      const result = await googleSignIn();
+      if (!result) return;
+      if (!isAuthorizedOwnerEmail(result.user.email)) {
+        clearCachedAccessToken();
+        setAdminAuthError(
+          `אין הרשאה: רק חשבון הבעלים (${AUTHORIZED_OWNER_EMAIL}) מורשה לגשת לאזור זה.`
+        );
+        return;
+      }
+      setIsAdminAuthOpen(false);
+      setIsDocsUnlocked(true);
+      setArticlesSubtab('docs');
+      setActiveTab('articles');
+      playTone(640, 0.1, 'triangle', 0.06);
+    } catch (err) {
+      setAdminAuthError(
+        err instanceof Error
+          ? `ההתחברות ל-Google בוטלה או נכשלה: ${err.message}`
+          : 'ההתחברות ל-Google נכשלה.'
+      );
+    } finally {
+      setIsAdminLoggingIn(false);
+    }
+  };
+
   const isFullscreen = FULLSCREEN_TABS.includes(activeTab);
 
   return (
@@ -600,7 +651,13 @@ export default function App() {
 
           {activeTab === 'presets' && <PresetsPanel onApplyPreset={handleApplyPreset} />}
 
-          {activeTab === 'articles' && <ArticlesPanel />}
+          {activeTab === 'articles' && (
+            <ArticlesPanel
+              isDocsUnlocked={isDocsUnlocked}
+              subtab={articlesSubtab}
+              onChangeSubtab={setArticlesSubtab}
+            />
+          )}
 
           {activeTab === 'microscope' && (
             <MicroscopePanel
@@ -650,6 +707,10 @@ export default function App() {
               creaturesMode={creaturesMode}
               activeTool={tool}
               programLength={program.length}
+              onTriggerAdminAuth={() => {
+                setAdminAuthError(null);
+                setIsAdminAuthOpen(true);
+              }}
             />
           )}
         </aside>
@@ -685,6 +746,74 @@ export default function App() {
           </p>
         </section>
       </footer>
+
+      {isAdminAuthOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4"
+          onClick={() => {
+            if (!isAdminLoggingIn) setIsAdminAuthOpen(false);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="admin-auth-title"
+            data-testid="admin-auth-modal"
+            className="w-full max-w-md rounded-2xl border border-emerald-500/40 bg-slate-900/95 p-6 shadow-2xl shadow-black/70 space-y-4 text-right"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-500/15 border border-emerald-400/30 text-lg">
+                  🔐
+                </span>
+                <div>
+                  <h2 id="admin-auth-title" className="text-base font-extrabold text-white">
+                    אימות גישת מנהל
+                  </h2>
+                  <p className="text-xs text-slate-400">
+                    הזדהות באמצעות חשבון Google המורשה לפתיחת עורך המסמכים
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                aria-label="סגירת חלון אימות"
+                disabled={isAdminLoggingIn}
+                onClick={() => setIsAdminAuthOpen(false)}
+                className="rounded-lg px-2 py-1 text-xs text-slate-400 hover:bg-slate-800 hover:text-white disabled:opacity-50"
+              >
+                ✕
+              </button>
+            </div>
+
+            {adminAuthError && (
+              <div
+                role="alert"
+                className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-200 leading-relaxed"
+              >
+                {adminAuthError}
+              </div>
+            )}
+
+            <div className="flex flex-col items-center gap-3 pt-1">
+              <GoogleSignInButton
+                onClick={handleAdminGoogleSignIn}
+                disabled={isAdminLoggingIn}
+                label={isAdminLoggingIn ? 'מאמת מול Google...' : 'Sign in with Google'}
+              />
+              <button
+                type="button"
+                disabled={isAdminLoggingIn}
+                onClick={() => setIsAdminAuthOpen(false)}
+                className="text-xs text-slate-400 hover:text-slate-200 px-3 py-1.5 rounded-lg hover:bg-slate-800/70 transition-colors disabled:opacity-50"
+              >
+                ביטול
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

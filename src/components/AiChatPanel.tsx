@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { PALETTE_LABELS } from '../data/clickodeCatalog';
 import type { AiChatMessage, PaletteId, ToolId } from '../types/holik';
+import { isAdminCommand } from '../utils/holikIdentity';
 
 interface AiChatPanelProps {
   particleCount: number;
@@ -11,6 +12,7 @@ interface AiChatPanelProps {
   creaturesMode: boolean;
   activeTool: ToolId;
   programLength: number;
+  onTriggerAdminAuth: () => void;
 }
 
 const TOOL_NAMES_HE: Record<ToolId, string> = {
@@ -36,6 +38,7 @@ export const AiChatPanel: React.FC<AiChatPanelProps> = ({
   creaturesMode,
   activeTool,
   programLength,
+  onTriggerAdminAuth,
 }) => {
   const [messages, setMessages] = useState<AiChatMessage[]>([
     {
@@ -68,6 +71,12 @@ export const AiChatPanel: React.FC<AiChatPanelProps> = ({
   const sendQuestion = async (rawQuestion: string) => {
     const q = rawQuestion.trim();
     if (!q || isLoading) return;
+
+    if (isAdminCommand(q)) {
+      setInput('');
+      onTriggerAdminAuth();
+      return;
+    }
 
     const userMsg: AiChatMessage = {
       id: `u_${Date.now()}_${msgSeqRef.current++}`,

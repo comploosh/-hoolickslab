@@ -9,6 +9,7 @@ import {
   generateHolikIdentity,
   getHolikSpeciesInfo,
   HOLIK_SPECIES,
+  isAdminCommand,
   sanitizeClickodeProgram,
   sanitizeSavedScripts,
 } from './holikIdentity';
@@ -272,6 +273,14 @@ test('parseArticlesFromDocText handles CRLF line endings and leading spaces befo
   assert.equal(parsed[0].title, 'בדיקת שורות חלונות');
   assert.equal(parsed[0].author, 'חוקר');
   assert.equal(parsed[0].abstract, 'תקציר תקין.');
+});
+
+test('isAdminCommand matches only the exact admin trigger phrase', () => {
+  assert.equal(isAdminCommand('admin==2014819'), true);
+  assert.equal(isAdminCommand('  admin==2014819  '), true);
+  assert.equal(isAdminCommand('admin==0000'), false);
+  assert.equal(isAdminCommand('שלום חוליק AI'), false);
+  assert.equal(isAdminCommand(''), false);
 });
 
 
