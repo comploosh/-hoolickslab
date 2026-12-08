@@ -646,7 +646,7 @@ export default function App() {
               — מעבדת קוד, חול וחלקיקים אינטראקטיבית
             </h1>
             <span className="text-xs font-mono-tech text-slate-400">
-              hoolickslab.netlify.app
+              workers.dev
             </span>
           </div>
           <p className="text-xs sm:text-sm leading-relaxed text-slate-300">

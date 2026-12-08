@@ -33,20 +33,56 @@ export const Header: React.FC<HeaderProps> = ({
       <div className="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
         {/* Brand */}
         <div className="flex items-center gap-3 shrink-0">
-          <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-amber-400 via-orange-500 to-indigo-600 flex items-center justify-center shadow-lg shadow-amber-500/20">
+          <div
+            data-testid="brand-svg-logo"
+            className="w-10 h-10 rounded-xl bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-900 border border-amber-400/40 flex items-center justify-center shadow-lg shadow-amber-500/20 overflow-hidden shrink-0"
+          >
             <svg
-              className="w-6 h-6 text-white"
+              className="w-9 h-9"
+              viewBox="0 0 64 64"
               fill="none"
-              viewBox="0 0 24 24"
-              stroke="currentColor"
-              strokeWidth="2.2"
-              aria-hidden="true"
+              xmlns="http://www.w3.org/2000/svg"
+              role="img"
+              aria-label="לוגו מעבדת החוליקים — קוד, חול וחלקיקים"
             >
+              <defs>
+                <linearGradient id="holikSandGrad" x1="10" y1="38" x2="54" y2="56" gradientUnits="userSpaceOnUse">
+                  <stop offset="0%" stopColor="#fde68a" />
+                  <stop offset="55%" stopColor="#f59e0b" />
+                  <stop offset="100%" stopColor="#ea580c" />
+                </linearGradient>
+                <linearGradient id="holikCodeGrad" x1="14" y1="18" x2="50" y2="38" gradientUnits="userSpaceOnUse">
+                  <stop offset="0%" stopColor="#38bdf8" />
+                  <stop offset="100%" stopColor="#818cf8" />
+                </linearGradient>
+              </defs>
+
+              {/* Golden sand dune */}
               <path
+                d="M8 48 C18 39, 28 45, 38 41 C45 38, 51 40, 56 44 L56 56 L8 56 Z"
+                fill="url(#holikSandGrad)"
+                opacity="0.92"
+              />
+              {/* Fine sand grain highlights */}
+              <circle cx="19" cy="49" r="1.4" fill="#fef3c7" opacity="0.85" />
+              <circle cx="32" cy="47" r="1.3" fill="#fef3c7" opacity="0.8" />
+              <circle cx="45" cy="46" r="1.5" fill="#fed7aa" opacity="0.85" />
+
+              {/* Code angle brackets < > */}
+              <path
+                d="M21 20 L13 28 L21 36 M43 20 L51 28 L43 36"
+                stroke="url(#holikCodeGrad)"
+                strokeWidth="4"
                 strokeLinecap="round"
                 strokeLinejoin="round"
-                d="M15 15l-2 5L9 9l11 4-5 2zm0 0l5 5M7.188 2.239l.777 2.897M5.136 7.965l-2.898-.777M13.95 4.05l-2.122 2.122m-5.657 5.656l-2.12 2.122"
               />
+
+              {/* Glowing orbital particles */}
+              <circle cx="32" cy="24" r="4.2" fill="#fbbf24" />
+              <circle cx="32" cy="24" r="7" stroke="#fbbf24" strokeOpacity="0.32" strokeWidth="1.2" />
+              <circle cx="26" cy="14" r="2.3" fill="#38bdf8" />
+              <circle cx="39" cy="15" r="2" fill="#fde68a" />
+              <circle cx="33" cy="34" r="2.2" fill="#fb923c" />
             </svg>
           </div>
           <div>
