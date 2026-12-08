@@ -17,6 +17,7 @@ const NAV_ITEMS: { id: TabId; label: string }[] = [
   { id: 'articles', label: 'מאמרים והרצאות' },
   { id: 'microscope', label: 'סריקת חוליקים' },
   { id: 'history', label: 'תולדות החוליקים' },
+  { id: 'games', label: 'משחקי חוליק 🎮' },
   { id: 'ai', label: 'חוליק AI ✨' },
 ];
 
@@ -29,7 +30,7 @@ export const Header: React.FC<HeaderProps> = ({
   onToggleMute,
 }) => {
   return (
-    <header className="glass-panel sticky top-0 z-30 border-b border-slate-800/80">
+    <header className="glass-panel md:sticky md:top-0 z-30 border-b border-slate-800/80">
       <div className="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
         {/* Brand */}
         <div className="flex items-center gap-3 shrink-0">

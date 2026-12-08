@@ -5,6 +5,7 @@ export type TabId =
   | 'articles'
   | 'microscope'
   | 'history'
+  | 'games'
   | 'ai';
 
 export type ToolId = 'spawn' | 'attract' | 'repel' | 'vortex';

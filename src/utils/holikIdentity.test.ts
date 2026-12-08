@@ -24,6 +24,16 @@ import {
   parseArticlesFromDocText,
 } from './googleDocsParser';
 import { getMicroscopeDetailState, MICROSCOPE_DEPTH_STAGES } from './microscopeLod';
+import { advanceParticleTrail, getTrailMaxPoints } from './stageTrails';
+import {
+  bounceParticleOffSegment,
+  computeSlingshotVelocity,
+  createEmptyLeaderboard,
+  formatShareScoreText,
+  GAME_CATALOG,
+  recordLeaderboardRun,
+  sanitizeLeaderboard,
+} from './holikGames';
 import { ACADEMIC_ARTICLES } from '../data/articles';
 
 test('generateHolikIdentity assigns one of 3 species, unique individual subspecies, Latin name, and fixed ageDays', () => {
@@ -281,6 +291,67 @@ test('isAdminCommand matches only the exact admin trigger phrase', () => {
   assert.equal(isAdminCommand('admin==0000'), false);
   assert.equal(isAdminCommand('שלום חוליק AI'), false);
   assert.equal(isAdminCommand(''), false);
+});
+
+test('advanceParticleTrail bounds point history and retracts cleanly when particle stops', () => {
+  const maxPts = getTrailMaxPoints(3);
+  let trail = advanceParticleTrail(undefined, 10, 10, 0, 5, maxPts);
+  for (let step = 1; step <= 12; step++) {
+    trail = advanceParticleTrail(trail, 10, 10 + step * 5, 0, 5, maxPts);
+  }
+  assert.equal(trail.length, maxPts);
+  assert.deepEqual(trail[trail.length - 1], { x: 10, y: 70 });
+
+  // Settled particle gradually shrinks trail back to empty (no static residue)
+  while (trail.length > 0) {
+    trail = advanceParticleTrail(trail, 10, 70, 0, 0.1, maxPts);
+  }
+  assert.equal(trail.length, 0);
+});
+
+test('holikGames leaderboard tracks personal bests, sorts top 5, and sanitizes corrupted storage', () => {
+  assert.equal(GAME_CATALOG.length, 3);
+  let board = createEmptyLeaderboard();
+  const r1 = recordLeaderboardRun(board, 'catcher', 120, 1, '08.12');
+  assert.equal(r1.isNewRecord, true);
+  board = r1.next;
+
+  const r2 = recordLeaderboardRun(board, 'catcher', 90, 1, '08.12');
+  assert.equal(r2.isNewRecord, false);
+  board = r2.next;
+
+  const r3 = recordLeaderboardRun(board, 'catcher', 340, 3, '08.12');
+  assert.equal(r3.isNewRecord, true);
+  board = r3.next;
+
+  assert.equal(board.catcher.bestScore, 340);
+  assert.equal(board.catcher.gamesPlayed, 3);
+  assert.equal(board.catcher.topRuns[0].score, 340);
+  assert.equal(board.catcher.topRuns[2].score, 90);
+
+  const sanitized = sanitizeLeaderboard({
+    portal: { bestScore: -50, topRuns: [{ score: 200, level: 2, date: '08.12' }, 'bad'] },
+  });
+  assert.equal(sanitized.portal.bestScore, 200);
+  assert.equal(sanitized.portal.topRuns.length, 1);
+  assert.equal(sanitized.slingshot.bestScore, 0);
+});
+
+test('formatShareScoreText and physics helpers compute share copy, barrier reflection, and clamped launch accurately', () => {
+  const txt = formatShareScoreText('portal', 1450, 'https://workers.dev');
+  assert.match(txt, /שער החוליקים/);
+  assert.match(txt, /1,450/);
+  assert.match(txt, /https:\/\/workers\.dev/);
+
+  // Particle moving straight down hits horizontal barrier
+  const hit = bounceParticleOffSegment(100, 196, 0, 5, 7, 50, 200, 150, 200, 1);
+  assert.equal(hit.hit, true);
+  assert.ok(hit.vy < 0);
+
+  // Slingshot clamps excessive pull distance
+  const launch = computeSlingshotVelocity(100, 300, -100, 300, 95, 0.2);
+  assert.equal(launch.powerRatio, 1);
+  assert.ok(Math.abs(launch.vx - 19) < 0.01);
 });
 
 

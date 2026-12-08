@@ -1,8 +1,12 @@
 import React, { useEffect, useRef } from 'react';
-import { TRAIL_ALPHAS } from '../data/clickodeCatalog';
 import type { HolikParticle, PaletteId, ToolId } from '../types/holik';
 import { initAudio, playTone } from '../utils/audio';
 import { computeProximityLinks } from '../utils/holikIdentity';
+import {
+  advanceParticleTrail,
+  getTrailMaxPoints,
+  type TrailPoint,
+} from '../utils/stageTrails';
 
 interface StageCanvasProps {
   particlesRef: React.MutableRefObject<HolikParticle[]>;
@@ -63,6 +67,7 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const pointerRef = useRef({ x: 0, y: 0, active: false, down: false });
+  const trailsRef = useRef<Map<number, TrailPoint[]>>(new Map());
 
   // Keep fresh state in refs for the 60Hz animation loop
   const propsRef = useRef({
@@ -146,9 +151,7 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
       }
 
       if (width > 0 && height > 0) {
-        const fadeAlpha = TRAIL_ALPHAS[latest.trailLevel] ?? 0.22;
-        ctx.fillStyle = `rgba(11, 16, 32, ${fadeAlpha})`;
-        ctx.fillRect(0, 0, width, height);
+        ctx.clearRect(0, 0, width, height);
 
         const ptr = pointerRef.current;
         if (ptr.down && latest.tool === 'spawn') {
@@ -281,8 +284,41 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
           ctx.stroke();
         }
 
+        const maxTrailPoints = getTrailMaxPoints(latest.trailLevel);
+        const activeIds = new Set<number>();
+
         for (let i = 0; i < particles.length; i++) {
           const p = particles[i];
+          activeIds.add(p.id);
+
+          const nextTrail = advanceParticleTrail(
+            trailsRef.current.get(p.id),
+            p.x,
+            p.y,
+            p.vx,
+            p.vy,
+            maxTrailPoints
+          );
+          if (nextTrail.length > 0) {
+            trailsRef.current.set(p.id, nextTrail);
+          } else {
+            trailsRef.current.delete(p.id);
+          }
+
+          if (nextTrail.length > 1) {
+            ctx.save();
+            for (let t = 0; t < nextTrail.length - 1; t++) {
+              const pt = nextTrail[t];
+              const progress = (t + 1) / nextTrail.length;
+              ctx.globalAlpha = progress * 0.28;
+              ctx.beginPath();
+              ctx.arc(pt.x, pt.y, Math.max(1.2, p.r * (0.35 + progress * 0.45)), 0, Math.PI * 2);
+              ctx.fillStyle = p.color;
+              ctx.fill();
+            }
+            ctx.restore();
+          }
+
           ctx.beginPath();
           ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
           ctx.fillStyle = p.color;
@@ -333,6 +369,14 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
               ctx.moveTo(p.x + eyeOffsetX - eyeR, p.y + eyeOffsetY);
               ctx.lineTo(p.x + eyeOffsetX + eyeR, p.y + eyeOffsetY);
               ctx.stroke();
+            }
+          }
+        }
+
+        if (trailsRef.current.size > activeIds.size) {
+          for (const id of trailsRef.current.keys()) {
+            if (!activeIds.has(id)) {
+              trailsRef.current.delete(id);
             }
           }
         }

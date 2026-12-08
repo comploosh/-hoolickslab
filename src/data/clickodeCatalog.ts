@@ -23,13 +23,6 @@ export const PALETTE_LABELS: Record<PaletteId, string> = {
   rainbow: 'קשת',
 };
 
-export const TRAIL_ALPHAS: Record<number, number> = {
-  1: 0.55,
-  2: 0.35,
-  3: 0.22,
-  4: 0.12,
-  5: 0.06,
-};
 
 export const TRAIL_LABELS: Record<number, string> = {
   1: 'קצר',

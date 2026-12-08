@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AiChatPanel } from './components/AiChatPanel';
 import { ArticlesPanel, type ArticlesSubtab } from './components/ArticlesPanel';
 import { ClickodePanel } from './components/ClickodePanel';
+import { GamesPanel } from './components/GamesPanel';
 import { GoogleSignInButton } from './components/GoogleSignInButton';
 import { Header } from './components/Header';
 import { HistoryPanel } from './components/HistoryPanel';
@@ -28,7 +29,7 @@ import {
 import { clearCachedAccessToken, googleSignIn } from './utils/workspaceAuth';
 
 const MAX_PARTICLES = 450;
-const FULLSCREEN_TABS: TabId[] = ['articles', 'microscope', 'history', 'ai'];
+const FULLSCREEN_TABS: TabId[] = ['articles', 'microscope', 'history', 'games', 'ai'];
 
 const TOOL_SHORTCUTS: Record<string, ToolId> = {
   '1': 'spawn',
@@ -204,7 +205,7 @@ export default function App() {
   // Keyboard shortcuts 1-4 for tools
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (isAdminAuthOpen) return;
+      if (isAdminAuthOpen || activeTab === 'games') return;
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const tag = document.activeElement ? document.activeElement.tagName : '';
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
@@ -217,7 +218,7 @@ export default function App() {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isAdminAuthOpen]);
+  }, [isAdminAuthOpen, activeTab]);
 
   // Escape closes admin authentication dialog
   useEffect(() => {
@@ -696,6 +697,8 @@ export default function App() {
           )}
 
           {activeTab === 'history' && <HistoryPanel />}
+
+          {activeTab === 'games' && <GamesPanel />}
 
           {activeTab === 'ai' && (
             <AiChatPanel
