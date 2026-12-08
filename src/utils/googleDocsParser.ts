@@ -126,14 +126,14 @@ export function parseArticlesFromDocText(plainText: string, docId: string): Acad
     const parsed: AcademicArticle[] = [];
     rawBlocks.forEach((block, idx) => {
       // Skip header preamble block if it contains no article fields
-      const hasTitle = /^כותרת:/m.test(block);
-      const hasAbstract = /^תקציר:/m.test(block);
+      const hasTitle = /^\s*כותרת:/m.test(block);
+      const hasAbstract = /^\s*תקציר:/m.test(block);
       if (!hasTitle && !hasAbstract && idx === 0 && block.includes('----------------------------------------')) {
         return;
       }
 
       const readField = (label: string): string => {
-        const lines = block.split('\n');
+        const lines = block.split(/\r?\n/);
         const prefix = `${label}:`;
         const startIdx = lines.findIndex((l) => l.trim().startsWith(prefix));
         if (startIdx === -1) return '';
@@ -163,7 +163,7 @@ export function parseArticlesFromDocText(plainText: string, docId: string): Acad
         return collected.join(' ').trim();
       };
 
-      const title = readField('כותרת') || block.split('\n')[0]?.trim() || `מאמר מתוך Docs #${parsed.length + 1}`;
+      const title = readField('כותרת') || block.split(/\r?\n/)[0]?.trim() || `מאמר מתוך Docs #${parsed.length + 1}`;
       const author = readField('מחבר') || 'מחבר מ-Google Docs';
       const institution = readField('מוסד') || 'מסמך Google Docs מסונכרן';
       const year = readField('שנה') || String(new Date().getFullYear());
@@ -192,12 +192,12 @@ export function parseArticlesFromDocText(plainText: string, docId: string): Acad
 
   // Fallback for free-form paragraphs edited manually inside Google Docs
   const paragraphs = trimmed
-    .split(/\n{2,}/)
+    .split(/\r?\n\s*\r?\n/)
     .map((p) => p.trim())
     .filter((p) => p.length > 0 && !p.includes('----------------------------------------'));
 
   return paragraphs.map((p, idx) => {
-    const lines = p.split('\n').map((l) => l.trim()).filter(Boolean);
+    const lines = p.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
     const title = lines[0] || `רשומת Google Docs #${idx + 1}`;
     const body = lines.slice(1).join(' ').trim() || title;
     return {

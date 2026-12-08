@@ -45,14 +45,17 @@ interface ChatTurn {
 }
 
 function buildHolikSystemInstruction(ctx?: StageContext): string {
+  const safeCount = ctx && Number.isFinite(Number(ctx.particleCount)) ? Math.max(0, Math.round(Number(ctx.particleCount))) : 0;
+  const safeGravity = ctx && Number.isFinite(Number(ctx.gravity)) ? Number(ctx.gravity) : 0.12;
+  const safeProgLen = ctx && Number.isFinite(Number(ctx.programLength)) ? Math.max(0, Math.round(Number(ctx.programLength))) : 0;
   const stageBlock = ctx
     ? `\nמצב הבמה החי כרגע במעבדה (התייחס לנתונים אלה באופן טבעי, חי ומגוון כשרלוונטי בלי לחזור על נוסח קבוע):
-- כמות חוליקים על הבמה: ${ctx.particleCount}
-- פלטת צבעים פעילה: ${ctx.paletteName}
-- עוצמת כבידה נוכחית: ${Number(ctx.gravity).toFixed(2)} ${Math.abs(ctx.gravity) < 0.001 ? '(אפס כבידה!)' : ctx.gravity < 0 ? '(כבידה הפוכה — הם מרחפים לתקרה!)' : ''}
+- כמות חוליקים על הבמה: ${safeCount}
+- פלטת צבעים פעילה: ${typeof ctx.paletteName === 'string' ? ctx.paletteName.slice(0, 40) : 'חול זהב'}
+- עוצמת כבידה נוכחית: ${safeGravity.toFixed(2)} ${Math.abs(safeGravity) < 0.001 ? '(אפס כבידה!)' : safeGravity < 0 ? '(כבידה הפוכה — הם מרחפים לתקרה!)' : ''}
 - מצב תצוגה: ${ctx.creaturesMode ? 'חוליקים חיים עם עיניים עוקבות' : 'אבק זוהר'}
-- כלי פעיל: ${ctx.activeTool}
-- פקודות ברצף קליקוד: ${ctx.programLength}`
+- כלי פעיל: ${typeof ctx.activeTool === 'string' ? ctx.activeTool.slice(0, 40) : 'הוספה'}
+- פקודות ברצף קליקוד: ${safeProgLen}`
     : '';
 
   return `אתה "חוליק AI" — חוקר חוליקים נלהב, שנון, מבריק וקצת אקסצנטרי, המנהל שיחה טבעית, חופשית ומגוונת בעברית בתוך אתר "קליקוד חוליקים".
@@ -80,7 +83,7 @@ app.post('/api/ai/chat', async (req, res) => {
       return;
     }
 
-    const { message, history, stageContext } = req.body as {
+    const { message, history, stageContext } = (req.body ?? {}) as {
       message?: string;
       history?: ChatTurn[];
       stageContext?: StageContext;
@@ -91,19 +94,20 @@ app.post('/api/ai/chat', async (req, res) => {
       return;
     }
 
+    const cleanMessage = message.trim().slice(0, 4000);
     const sanitizedHistory = Array.isArray(history)
       ? history
           .filter((h) => h && (h.role === 'user' || h.role === 'model') && typeof h.text === 'string' && h.text.trim())
           .slice(-12)
           .map((h) => ({
             role: h.role,
-            parts: [{ text: h.text }],
+            parts: [{ text: h.text.trim().slice(0, 3000) }],
           }))
       : [];
 
     const contents = [
       ...sanitizedHistory,
-      { role: 'user' as const, parts: [{ text: message.trim() }] },
+      { role: 'user' as const, parts: [{ text: cleanMessage }] },
     ];
 
     let response = null;
@@ -174,7 +178,7 @@ app.post('/api/history/battle-director', async (req, res) => {
       return;
     }
 
-    const { eraTitle, battleTitle, horrorThreat, prompt, aspectRatio } = req.body as {
+    const { eraTitle, battleTitle, horrorThreat, prompt, aspectRatio } = (req.body ?? {}) as {
       eraTitle?: string;
       battleTitle?: string;
       horrorThreat?: string;
@@ -188,13 +192,14 @@ app.post('/api/history/battle-director', async (req, res) => {
     }
 
     const ratio: '16:9' | '9:16' = aspectRatio === '9:16' ? '9:16' : '16:9';
+    const cleanPrompt = prompt.trim().slice(0, 1500);
 
     const directorPrompt = `אתה במאי סרטוני אימה-פנטזיה אפיים של יקום "תולדות החוליקים".
 תכנן תסריט וכוריאוגרפיית קרב בת 3 מערכות קצרות לסרטון ביחס ${ratio} על בסיס הפרטים הבאים:
-- תקופה: ${eraTitle || 'עידן נשכח'}
-- שם הקרב: ${battleTitle || 'קרב השושלת'}
-- איום האימה: ${horrorThreat || 'מפלצת הפיקסל האפל'}
-- הנחיית הסצנה מהמשתמש: ${prompt.trim()}
+- תקופה: ${(typeof eraTitle === 'string' && eraTitle.trim()) ? eraTitle.trim().slice(0, 140) : 'עידן נשכח'}
+- שם הקרב: ${(typeof battleTitle === 'string' && battleTitle.trim()) ? battleTitle.trim().slice(0, 140) : 'קרב השושלת'}
+- איום האימה: ${(typeof horrorThreat === 'string' && horrorThreat.trim()) ? horrorThreat.trim().slice(0, 180) : 'מפלצת הפיקסל האפל'}
+- הנחיית הסצנה מהמשתמש: ${cleanPrompt}
 
 דרישות:
 - החזר כותרת קרב דרמטית בעברית.
@@ -298,6 +303,14 @@ app.post('/api/history/battle-director', async (req, res) => {
             : `שגיאה בתכנון סרטון הקרב: ${msg}`,
     });
   }
+});
+
+app.use((err: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+  if (err && typeof err === 'object' && 'type' in err && (err as { type?: string }).type === 'entity.parse.failed') {
+    res.status(400).json({ error: 'INVALID_JSON', message: 'מבנה הבקשה אינו JSON תקין.' });
+    return;
+  }
+  next(err);
 });
 
 async function startServer() {

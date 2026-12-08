@@ -22,7 +22,8 @@ export const HistoryPanel: React.FC = () => {
   const [customPrompt, setCustomPrompt] = useState<string>(HISTORY_ERAS[0].videoPrompt);
   const [videoMap, setVideoMap] = useState<Record<string, VideoGenerationState>>({});
   const battleCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const createdUrlsRef = useRef<string[]>([]);
+  const createdUrlsRef = useRef<Set<string>>(new Set());
+  const isMountedRef = useRef(true);
 
   const era: HistoryBattleEra =
     HISTORY_ERAS.find((e) => e.id === selectedEraId) || HISTORY_ERAS[0];
@@ -35,12 +36,21 @@ export const HistoryPanel: React.FC = () => {
     error: null,
   };
 
+  const revokeUrlSafely = (url: string | null | undefined) => {
+    if (!url) return;
+    URL.revokeObjectURL(url);
+    createdUrlsRef.current.delete(url);
+  };
+
   useEffect(() => {
+    isMountedRef.current = true;
+    const urls = createdUrlsRef.current;
     return () => {
-      for (const url of createdUrlsRef.current) {
+      isMountedRef.current = false;
+      for (const url of urls) {
         URL.revokeObjectURL(url);
       }
-      createdUrlsRef.current = [];
+      urls.clear();
     };
   }, []);
 
@@ -105,13 +115,32 @@ export const HistoryPanel: React.FC = () => {
   }, [currentVideoState.choreography, currentVideoState.loading, currentVideoState.videoUrl, era]);
 
   const handleGenerateAiVideo = async () => {
+    const targetEraId = era.id;
+    const trimmedPrompt = customPrompt.trim();
+    if (!trimmedPrompt) {
+      setVideoMap((prev) => ({
+        ...prev,
+        [targetEraId]: {
+          loading: false,
+          progressText: null,
+          videoUrl: prev[targetEraId]?.videoUrl || null,
+          choreography: prev[targetEraId]?.choreography || null,
+          error: 'נא להזין תיאור סצנה לפני יצירת הסרטון.',
+        },
+      }));
+      return;
+    }
+
+    const oldUrl = videoMap[targetEraId]?.videoUrl;
+    revokeUrlSafely(oldUrl);
+
     setVideoMap((prev) => ({
       ...prev,
-      [era.id]: {
+      [targetEraId]: {
         loading: true,
         progressText: 'מבקש מבמאי ה-AI החינמי לתסרט את הקרב...',
         videoUrl: null,
-        choreography: prev[era.id]?.choreography || null,
+        choreography: prev[targetEraId]?.choreography || null,
         error: null,
       },
     }));
@@ -124,31 +153,32 @@ export const HistoryPanel: React.FC = () => {
           eraTitle: era.eraTitle,
           battleTitle: era.battleTitle,
           horrorThreat: era.horrorThreat,
-          prompt: customPrompt,
+          prompt: trimmedPrompt,
           aspectRatio,
         }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => null);
+      if (!isMountedRef.current) return;
 
       if (!res.ok) {
         setVideoMap((prev) => ({
           ...prev,
-          [era.id]: {
+          [targetEraId]: {
             loading: false,
             progressText: null,
             videoUrl: null,
-            choreography: prev[era.id]?.choreography || null,
+            choreography: prev[targetEraId]?.choreography || null,
             error: data?.message || 'תכנון סרטון הקרב נכשל.',
           },
         }));
         return;
       }
 
-      const choreography = normalizeBattleChoreography(data.choreography);
+      const choreography = normalizeBattleChoreography(data?.choreography);
       if (!choreography) {
         setVideoMap((prev) => ({
           ...prev,
-          [era.id]: {
+          [targetEraId]: {
             loading: false,
             progressText: null,
             videoUrl: null,
@@ -161,7 +191,7 @@ export const HistoryPanel: React.FC = () => {
 
       setVideoMap((prev) => ({
         ...prev,
-        [era.id]: {
+        [targetEraId]: {
           loading: true,
           progressText: 'מרנדר ומקליט סרטון פנטזיה (0%)...',
           videoUrl: null,
@@ -171,12 +201,13 @@ export const HistoryPanel: React.FC = () => {
       }));
 
       const blob = await synthesizeBattleVideo(choreography, aspectRatio, (pct) => {
+        if (!isMountedRef.current) return;
         setVideoMap((prev) => {
-          const cur = prev[era.id];
+          const cur = prev[targetEraId];
           if (!cur || !cur.loading) return prev;
           return {
             ...prev,
-            [era.id]: {
+            [targetEraId]: {
               ...cur,
               progressText: `מרנדר ומקליט סרטון פנטזיה (${pct}%)...`,
             },
@@ -184,30 +215,33 @@ export const HistoryPanel: React.FC = () => {
         });
       });
 
+      if (!isMountedRef.current) return;
+
       let nextVideoUrl: string | null = null;
       if (blob) {
         nextVideoUrl = URL.createObjectURL(blob);
-        createdUrlsRef.current.push(nextVideoUrl);
+        createdUrlsRef.current.add(nextVideoUrl);
       }
 
       setVideoMap((prev) => ({
         ...prev,
-        [era.id]: {
+        [targetEraId]: {
           loading: false,
           progressText: null,
           videoUrl: nextVideoUrl,
           choreography,
-          error: null,
+          error: blob ? null : 'הדפדפן אינו תומך בהקלטת וידאו ישירה; הוצגה כוריאוגרפיית הקרב החיה.',
         },
       }));
     } catch {
+      if (!isMountedRef.current) return;
       setVideoMap((prev) => ({
         ...prev,
-        [era.id]: {
+        [targetEraId]: {
           loading: false,
           progressText: null,
-          videoUrl: prev[era.id]?.videoUrl || null,
-          choreography: prev[era.id]?.choreography || null,
+          videoUrl: prev[targetEraId]?.videoUrl || null,
+          choreography: prev[targetEraId]?.choreography || null,
           error: 'שגיאת רשת בעת הפנייה לשרת במאי הקרב.',
         },
       }));
@@ -419,7 +453,8 @@ export const HistoryPanel: React.FC = () => {
                 {(currentVideoState.videoUrl || currentVideoState.choreography) && (
                   <button
                     type="button"
-                    onClick={() =>
+                    onClick={() => {
+                      revokeUrlSafely(currentVideoState.videoUrl);
                       setVideoMap((prev) => ({
                         ...prev,
                         [era.id]: {
@@ -429,8 +464,8 @@ export const HistoryPanel: React.FC = () => {
                           choreography: null,
                           error: null,
                         },
-                      }))
-                    }
+                      }));
+                    }}
                     className="text-xs text-slate-400 hover:text-white transition cursor-pointer"
                   >
                     חזור להמחשת הקרב החיה

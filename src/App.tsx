@@ -18,6 +18,7 @@ import type {
 } from './types/holik';
 import { getMuted, initAudio, playTone, setMuted } from './utils/audio';
 import {
+  decodeBase64Utf8,
   evaluateIfCondition,
   generateHolikIdentity,
   sanitizeClickodeProgram,
@@ -62,9 +63,11 @@ export default function App() {
       const params = new URLSearchParams(window.location.search);
       const shared = params.get('script');
       if (shared) {
-        const json = decodeURIComponent(escape(atob(shared)));
-        const parsed = sanitizeClickodeProgram(JSON.parse(json));
-        if (parsed) return parsed;
+        const json = decodeBase64Utf8(shared);
+        if (json) {
+          const parsed = sanitizeClickodeProgram(JSON.parse(json));
+          if (parsed) return parsed;
+        }
       }
     } catch {
       // Ignore invalid shared query params
@@ -207,19 +210,23 @@ export default function App() {
   }, []);
 
   const handleChangePalette = useCallback(
-    (nextPalette: PaletteId) => {
+    (nextPalette: PaletteId, silent = false) => {
       setPalette(nextPalette);
       stateRef.current.palette = nextPalette;
       particlesRef.current.forEach((p) => {
+        p.paletteType = nextPalette;
         p.color = pickRandomColor(nextPalette);
       });
-      playTone(620, 0.06, 'triangle', 0.05);
+      if (!silent) {
+        playTone(620, 0.06, 'triangle', 0.05);
+      }
     },
     [pickRandomColor]
   );
 
   const handleChangeSize = useCallback((nextSize: number) => {
     setSize(nextSize);
+    stateRef.current.size = nextSize;
     particlesRef.current.forEach((p) => {
       p.r = Math.max(2, nextSize + (Math.random() * 2 - 1));
     });
@@ -258,7 +265,8 @@ export default function App() {
         setBounce(0.92);
         setTrailLevel(4);
         setCreaturesMode(false);
-        handleChangePalette('ocean');
+        stateRef.current = { ...stateRef.current, gravity: 0, size: 5, creaturesMode: false, palette: 'ocean' };
+        handleChangePalette('ocean', true);
         for (let i = 0; i < 140; i++) {
           const angle = i * 0.22;
           const dist = 30 + i * 1.1;
@@ -272,7 +280,8 @@ export default function App() {
         setBounce(0.65);
         setTrailLevel(2);
         setCreaturesMode(false);
-        handleChangePalette('sand');
+        stateRef.current = { ...stateRef.current, gravity: 0.28, size: 4, creaturesMode: false, palette: 'sand' };
+        handleChangePalette('sand', true);
         for (let i = 0; i < 180; i++) {
           createParticle(
             Math.random() * width,
@@ -289,17 +298,19 @@ export default function App() {
         setBounce(0.85);
         setTrailLevel(5);
         setCreaturesMode(false);
-        handleChangePalette('cyber');
-        spawnBurst(width * 0.35, height * 0.4, 55, 8, 'cyber');
-        spawnBurst(width * 0.65, height * 0.45, 55, 8, 'cyber');
+        stateRef.current = { ...stateRef.current, gravity: 0.1, size: 5, creaturesMode: false, palette: 'cyber' };
+        handleChangePalette('cyber', true);
+        spawnBurst(width * 0.35, height * 0.4, 55, 8, 'cyber', true);
+        spawnBurst(width * 0.65, height * 0.45, 55, 8, 'cyber', true);
       } else if (preset === 'creatures') {
         setGravity(0.12);
         setSize(10);
         setBounce(0.82);
         setTrailLevel(2);
         setCreaturesMode(true);
-        handleChangePalette('rainbow');
-        spawnBurst(width / 2, height / 2, 45, 7, 'rainbow');
+        stateRef.current = { ...stateRef.current, gravity: 0.12, size: 10, creaturesMode: true, palette: 'rainbow' };
+        handleChangePalette('rainbow', true);
+        spawnBurst(width / 2, height / 2, 45, 7, 'rainbow', true);
       }
       syncParticleSnapshot();
       playTone(580, 0.12, 'triangle', 0.07);
@@ -316,6 +327,15 @@ export default function App() {
     isRunningRef.current = false;
     setIsRunningProgram(false);
     setActiveCmdIndex(-1);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (programTimerRef.current) {
+        clearTimeout(programTimerRef.current);
+        programTimerRef.current = null;
+      }
+    };
   }, []);
 
   const runSimpleAction = useCallback(
@@ -377,7 +397,10 @@ export default function App() {
         stateRef.current.gravity = nextG;
         playTone(430, 0.1, 'triangle', 0.06);
       } else if (actionId === 'flipG') {
-        const nextG = -stateRef.current.gravity || -0.14;
+        const nextG =
+          Math.abs(stateRef.current.gravity) < 0.001
+            ? -0.14
+            : Number((-stateRef.current.gravity).toFixed(2));
         setGravity(nextG);
         stateRef.current.gravity = nextG;
         playTone(400, 0.12, 'triangle', 0.06);

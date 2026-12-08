@@ -192,21 +192,31 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
           p.x += p.vx;
           p.y += p.vy;
 
-          if (p.x - p.r < 0) {
-            p.x = p.r;
-            p.vx *= -latest.bounce;
-          } else if (p.x + p.r > width) {
-            p.x = width - p.r;
-            p.vx *= -latest.bounce;
+          if (width >= p.r * 2) {
+            if (p.x - p.r < 0) {
+              p.x = p.r;
+              p.vx = Math.abs(p.vx) * latest.bounce;
+            } else if (p.x + p.r > width) {
+              p.x = width - p.r;
+              p.vx = -Math.abs(p.vx) * latest.bounce;
+            }
+          } else {
+            p.x = width / 2;
+            p.vx = 0;
           }
 
-          if (p.y - p.r < 0) {
-            p.y = p.r;
-            p.vy *= -latest.bounce;
-          } else if (p.y + p.r > height) {
-            p.y = height - p.r;
-            p.vy *= -latest.bounce;
-            p.vx *= 0.96;
+          if (height >= p.r * 2) {
+            if (p.y - p.r < 0) {
+              p.y = p.r;
+              p.vy = Math.abs(p.vy) * latest.bounce;
+            } else if (p.y + p.r > height) {
+              p.y = height - p.r;
+              p.vy = -Math.abs(p.vy) * latest.bounce;
+              p.vx *= 0.96;
+            }
+          } else {
+            p.y = height / 2;
+            p.vy = 0;
           }
 
           p.blinkTimer -= 1;
@@ -353,9 +363,13 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
     };
   }, [visible, particlesRef, stageSizeRef, energyPulseUntilRef]);
 
-  // Re-measure when stage becomes visible again
+  // Reset pointer & re-measure when stage visibility changes
   useEffect(() => {
-    if (!visible) return;
+    if (!visible) {
+      pointerRef.current.active = false;
+      pointerRef.current.down = false;
+      return;
+    }
     const canvas = canvasRef.current;
     if (!canvas || !canvas.parentElement) return;
     const ctx = canvas.getContext('2d');
@@ -379,7 +393,11 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     initAudio();
-    e.currentTarget.setPointerCapture(e.pointerId);
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore synthetic/non-capturable pointer events
+    }
     updatePointerPos(e);
     pointerRef.current.active = true;
     pointerRef.current.down = true;
@@ -424,6 +442,10 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
           onPointerUp={() => {
             pointerRef.current.down = false;
           }}
+          onPointerCancel={() => {
+            pointerRef.current.active = false;
+            pointerRef.current.down = false;
+          }}
           onPointerLeave={() => {
             pointerRef.current.active = false;
             pointerRef.current.down = false;
@@ -432,7 +454,7 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
         />
 
         {/* Floating Top-Right Hint */}
-        <div className="pointer-events-none absolute top-3 right-3 px-3 py-1.5 rounded-full bg-slate-950/75 border border-slate-700/60 text-xs text-slate-300 flex items-center gap-2">
+        <div className="pointer-events-none absolute top-3 right-3 px-3 py-1.5 rounded-xl bg-slate-950/80 backdrop-blur-md border border-slate-700/60 text-xs text-slate-200 flex items-center gap-2 shadow-md">
           <span className="text-amber-300" aria-hidden="true">
             ●
           </span>
@@ -452,8 +474,8 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
                   onClick={() => onSelectTool(btn.id)}
                   className={`px-3 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer ${
                     active
-                      ? 'bg-amber-500 text-slate-950'
-                      : 'text-slate-200 hover:bg-slate-800'
+                      ? 'bg-amber-500 text-slate-950 shadow-md shadow-amber-500/20'
+                      : 'text-slate-200 hover:bg-slate-800/90'
                   }`}
                 >
                   <span>{btn.label}</span>

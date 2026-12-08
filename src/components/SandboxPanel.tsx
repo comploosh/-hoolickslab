@@ -51,7 +51,7 @@ export const SandboxPanel: React.FC<SandboxPanelProps> = ({
           id="btn-toggle-creatures"
           type="button"
           onClick={onToggleCreatures}
-          className="px-3 py-1 rounded-full text-xs font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40 hover:bg-amber-500/30 transition cursor-pointer whitespace-nowrap"
+          className="px-3 py-1.5 rounded-xl text-xs font-bold bg-amber-500/15 text-amber-300 border border-amber-500/40 hover:bg-amber-500/25 transition cursor-pointer whitespace-nowrap shadow-sm"
         >
           {creaturesMode ? 'מצב: חוליקים חיים 👀' : 'מצב: אבק זוהר ✨'}
         </button>
@@ -74,7 +74,9 @@ export const SandboxPanel: React.FC<SandboxPanelProps> = ({
                 title={PALETTE_LABELS[sw.id]}
                 onClick={() => onChangePalette(sw.id)}
                 className={`h-9 rounded-xl border-2 bg-gradient-to-br ${sw.gradient} transition cursor-pointer ${
-                  active ? 'border-amber-400 scale-105' : 'border-transparent opacity-85 hover:opacity-100'
+                  active
+                    ? 'border-white ring-2 ring-amber-400/60 scale-105 shadow-md'
+                    : 'border-slate-900/60 opacity-85 hover:opacity-100'
                 }`}
               />
             );

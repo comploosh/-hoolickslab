@@ -154,16 +154,17 @@ function drawRoundedRectPath(
   h: number,
   r: number
 ) {
+  const radius = Math.max(0, Math.min(r, w / 2, h / 2));
   ctx.beginPath();
-  ctx.moveTo(x + r, y);
-  ctx.lineTo(x + w - r, y);
-  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
-  ctx.lineTo(x + w, y + h - r);
-  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
-  ctx.lineTo(x + r, y + h);
-  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
-  ctx.lineTo(x, y + r);
-  ctx.quadraticCurveTo(x, y, x + r, y);
+  ctx.moveTo(x + radius, y);
+  ctx.lineTo(x + w - radius, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+  ctx.lineTo(x + w, y + h - radius);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+  ctx.lineTo(x + radius, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+  ctx.lineTo(x, y + radius);
+  ctx.quadraticCurveTo(x, y, x + radius, y);
   ctx.closePath();
 }
 
@@ -177,8 +178,9 @@ export function drawBattleFrame(
   embers: BattleEmber[],
   showSubtitles: boolean
 ) {
-  const safeT = Math.max(0, tSec);
-  const safeTotal = Math.max(0.1, totalSec);
+  if (w <= 0 || h <= 0) return;
+  const safeT = Number.isFinite(tSec) ? Math.max(0, tSec) : 0;
+  const safeTotal = Number.isFinite(totalSec) ? Math.max(0.1, totalSec) : 0.1;
   const actCount = Math.max(1, choreography.acts.length);
   const actIndex = Math.min(actCount - 1, Math.floor((safeT / safeTotal) * actCount));
   const currentAct: BattleAct = choreography.acts[actIndex] || choreography.acts[0];
@@ -246,7 +248,7 @@ export function drawBattleFrame(
 
   for (let idx = 0; idx < knightCount; idx++) {
     const phase = idx * 0.65;
-    let angle = (Math.PI * 2 * idx) / knightCount + tSec * (0.9 + intensity * 0.8);
+    let angle = (Math.PI * 2 * idx) / knightCount + safeT * (0.9 + intensity * 0.8);
     let rx = baseRadiusX;
     let ry = baseRadiusY;
 
@@ -257,15 +259,15 @@ export function drawBattleFrame(
       const spiral = 0.45 + ((idx % 7) / 7) * 0.7;
       rx = baseRadiusX * spiral;
       ry = baseRadiusY * spiral;
-      angle += tSec * (1.5 - spiral * 0.6);
+      angle += safeT * (1.5 - spiral * 0.6);
     } else if (currentAct.formation === 'charge') {
-      const surge = Math.abs(Math.sin(tSec * 2.4 + phase * 0.15));
+      const surge = Math.abs(Math.sin(safeT * 2.4 + phase * 0.15));
       rx = baseRadiusX * (0.35 + surge * 0.75);
       ry = baseRadiusY * (0.35 + surge * 0.65);
     } else {
       // swarm
-      rx = baseRadiusX * (0.55 + (idx % 4) * 0.14) + Math.sin(tSec * 2.6 + phase) * 16 * scale;
-      ry = baseRadiusY * (0.55 + (idx % 3) * 0.16) + Math.cos(tSec * 2.2 + phase) * 14 * scale;
+      rx = baseRadiusX * (0.55 + (idx % 4) * 0.14) + Math.sin(safeT * 2.6 + phase) * 16 * scale;
+      ry = baseRadiusY * (0.55 + (idx % 3) * 0.16) + Math.cos(safeT * 2.2 + phase) * 14 * scale;
     }
 
     const wx = cx + Math.cos(angle) * rx;
@@ -274,14 +276,14 @@ export function drawBattleFrame(
     positions.push({ x: wx, y: wy, sz });
 
     // Arcane strike lightning against the boss
-    if (Math.sin(tSec * (4.5 + intensity * 3) + phase) > 0.82) {
+    if (Math.sin(safeT * (4.5 + intensity * 3) + phase) > 0.82) {
       ctx.strokeStyle = choreography.accentColor + 'aa';
       ctx.lineWidth = 1.4 * Math.max(0.8, scale);
       ctx.beginPath();
       ctx.moveTo(wx, wy);
       ctx.lineTo(
-        (wx + cx) / 2 + Math.sin(tSec * 20 + idx) * 8,
-        (wy + cy) / 2 + Math.cos(tSec * 18 + idx) * 8
+        (wx + cx) / 2 + Math.sin(safeT * 20 + idx) * 8,
+        (wy + cy) / 2 + Math.cos(safeT * 18 + idx) * 8
       );
       ctx.lineTo(cx, cy);
       ctx.stroke();
@@ -366,7 +368,7 @@ export function drawBattleFrame(
   ctx.fillText(currentAct.caption, w / 2, plateY + plateH - 19, plateW - 24);
 
   // Progress bar along bottom edge
-  const progRatio = Math.min(1, Math.max(0, tSec / Math.max(0.1, totalSec)));
+  const progRatio = Math.min(1, Math.max(0, safeT / safeTotal));
   ctx.fillStyle = choreography.accentColor;
   ctx.fillRect(plateMargin + 6, plateY + plateH - 4, (plateW - 12) * progRatio, 2.5);
   ctx.restore();
@@ -403,11 +405,17 @@ export async function synthesizeBattleVideo(
     return null;
   }
 
-  const stream = canvas.captureStream(30);
-  const recorder = new MediaRecorder(stream, {
-    mimeType: mimeCandidate,
-    videoBitsPerSecond: 1_600_000,
-  });
+  let stream: MediaStream;
+  let recorder: MediaRecorder;
+  try {
+    stream = canvas.captureStream(30);
+    recorder = new MediaRecorder(stream, {
+      mimeType: mimeCandidate,
+      videoBitsPerSecond: 1_600_000,
+    });
+  } catch {
+    return null;
+  }
 
   const chunks: BlobPart[] = [];
   recorder.ondataavailable = (ev) => {
@@ -440,9 +448,17 @@ export async function synthesizeBattleVideo(
         } catch {
           // ignore if unsupported before stop
         }
-        recorder.stop();
+        try {
+          recorder.stop();
+        } catch {
+          finish(null);
+        }
       } else if (recorder.state !== 'inactive') {
-        recorder.stop();
+        try {
+          recorder.stop();
+        } catch {
+          finish(null);
+        }
       }
     };
 
@@ -464,9 +480,15 @@ export async function synthesizeBattleVideo(
     const startTime = performance.now();
     // Draw frame 0 synchronously before starting recorder
     drawBattleFrame(ctx, width, height, 0, totalSec, choreography, embers, true);
-    recorder.start(150);
+    try {
+      recorder.start(150);
+    } catch {
+      finish(null);
+      return;
+    }
 
     const step = (now: number) => {
+      if (settled) return;
       const elapsedMs = now - startTime;
       const tSec = Math.min(totalSec, Math.max(0, elapsedMs / 1000));
       drawBattleFrame(ctx, width, height, tSec, totalSec, choreography, embers, true);

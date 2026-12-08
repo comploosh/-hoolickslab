@@ -1,5 +1,5 @@
 import type { User } from 'firebase/auth';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ACADEMIC_ARTICLES, LECTURE_QUOTES } from '../data/articles';
 import type { AcademicArticle } from '../types/holik';
 import {
@@ -74,8 +74,20 @@ export const ArticlesPanel: React.FC = () => {
   const [isBusy, setIsBusy] = useState<boolean>(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const authSessionSeqRef = useRef(0);
 
   const isOwner = Boolean(user && isAuthorizedOwnerEmail(user.email));
+
+  useEffect(() => {
+    if (!pendingConfirmArticle) return;
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') {
+        setPendingConfirmArticle(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [pendingConfirmArticle]);
 
   const handleAuthFailure = useCallback((msg?: string) => {
     clearCachedAccessToken();
@@ -88,10 +100,12 @@ export const ArticlesPanel: React.FC = () => {
 
   const loadWorkspaceData = useCallback(
     async (accessToken: string, preferredDocId?: string | null) => {
+      const seq = authSessionSeqRef.current;
       setIsBusy(true);
       setErrorMessage(null);
       try {
         const docs = await listUserGoogleDocs(accessToken);
+        if (seq !== authSessionSeqRef.current) return;
         setDriveDocs(docs);
 
         const targetId =
@@ -101,9 +115,11 @@ export const ArticlesPanel: React.FC = () => {
         if (targetId) {
           try {
             const loaded = await fetchHolikArticlesDoc(accessToken, targetId);
+            if (seq !== authSessionSeqRef.current) return;
             setLoadedDoc(loaded);
             setShowDocPicker(false);
           } catch (err) {
+            if (seq !== authSessionSeqRef.current) return;
             if (err instanceof WorkspaceAuthError) {
               throw err;
             }
@@ -118,6 +134,7 @@ export const ArticlesPanel: React.FC = () => {
           setShowDocPicker(true);
         }
       } catch (err) {
+        if (seq !== authSessionSeqRef.current) return;
         if (err instanceof WorkspaceAuthError) {
           handleAuthFailure(err.message);
         } else {
@@ -126,7 +143,9 @@ export const ArticlesPanel: React.FC = () => {
           );
         }
       } finally {
-        setIsBusy(false);
+        if (seq === authSessionSeqRef.current) {
+          setIsBusy(false);
+        }
       }
     },
     [handleAuthFailure]
@@ -146,19 +165,25 @@ export const ArticlesPanel: React.FC = () => {
         }
       },
       () => {
+        authSessionSeqRef.current += 1;
         setNeedsAuth(true);
         setUser(null);
       }
     );
-    return () => unsubscribe();
+    return () => {
+      authSessionSeqRef.current += 1;
+      unsubscribe();
+    };
   }, [loadWorkspaceData]);
 
   const handleGoogleLogin = async () => {
+    const seq = ++authSessionSeqRef.current;
     setIsLoggingIn(true);
     setErrorMessage(null);
     setStatusMessage(null);
     try {
       const result = await googleSignIn();
+      if (seq !== authSessionSeqRef.current) return;
       if (result) {
         setUser(result.user);
         setNeedsAuth(false);
@@ -174,6 +199,7 @@ export const ArticlesPanel: React.FC = () => {
         await loadWorkspaceData(result.accessToken);
       }
     } catch (err) {
+      if (seq !== authSessionSeqRef.current) return;
       setErrorMessage(
         err instanceof Error
           ? `ההתחברות ל-Google בוטלה או נכשלה: ${err.message}`
@@ -185,11 +211,14 @@ export const ArticlesPanel: React.FC = () => {
   };
 
   const handleLogout = async () => {
+    authSessionSeqRef.current += 1;
     await logout();
+    setPendingConfirmArticle(null);
     setNeedsAuth(true);
     setUser(null);
     setLoadedDoc(null);
     setDriveDocs([]);
+    setIsBusy(false);
     setStatusMessage(null);
     setErrorMessage(null);
   };
@@ -951,6 +980,11 @@ export const ArticlesPanel: React.FC = () => {
           role="dialog"
           aria-modal="true"
           aria-labelledby="gdoc-confirm-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              setPendingConfirmArticle(null);
+            }
+          }}
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4"
         >
           <div className="w-full max-w-md rounded-2xl bg-slate-900 border border-amber-400/40 p-5 shadow-2xl space-y-4">

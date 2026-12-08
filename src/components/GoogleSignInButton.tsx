@@ -26,7 +26,7 @@ export const GoogleSignInButton: React.FC<GoogleSignInButtonProps> = ({
             version="1.1"
             xmlns="http://www.w3.org/2000/svg"
             viewBox="0 0 48 48"
-            style={{ display: 'block' }}
+            className="block w-full h-full"
             aria-hidden="true"
           >
             <path
@@ -49,7 +49,7 @@ export const GoogleSignInButton: React.FC<GoogleSignInButtonProps> = ({
           </svg>
         </div>
         <span className="gsi-material-button-contents">{label}</span>
-        <span style={{ display: 'none' }}>{label}</span>
+        <span className="hidden">{label}</span>
       </div>
     </button>
   );

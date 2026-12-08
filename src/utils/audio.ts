@@ -32,18 +32,30 @@ export function playTone(
 ): void {
   if (isMuted) return;
   initAudio();
-  if (!audioCtx) return;
+  if (!audioCtx || audioCtx.state !== 'running') return;
+  const safeFreq = Number.isFinite(freq) ? Math.max(20, Math.min(20000, freq)) : 440;
+  const safeDuration = Number.isFinite(duration) ? Math.max(0.02, Math.min(2, duration)) : 0.08;
+  const safeVolume = Number.isFinite(volume) ? Math.max(0.002, Math.min(0.4, volume)) : 0.06;
   try {
     const osc = audioCtx.createOscillator();
     const gain = audioCtx.createGain();
+    const now = audioCtx.currentTime;
     osc.type = type;
-    osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
-    gain.gain.setValueAtTime(volume, audioCtx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
+    osc.frequency.setValueAtTime(safeFreq, now);
+    gain.gain.setValueAtTime(safeVolume, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + safeDuration);
     osc.connect(gain);
     gain.connect(audioCtx.destination);
-    osc.start();
-    osc.stop(audioCtx.currentTime + duration);
+    osc.onended = () => {
+      try {
+        osc.disconnect();
+        gain.disconnect();
+      } catch {
+        // Ignore disconnect errors on already torn down nodes
+      }
+    };
+    osc.start(now);
+    osc.stop(now + safeDuration);
   } catch {
     // Ignore audio context errors in restricted environments
   }

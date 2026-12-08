@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   CLICKODE_TEMPLATES,
   COMMAND_CATALOG,
@@ -15,7 +15,11 @@ import type {
   SavedClickodeScript,
 } from '../types/holik';
 import { playTone } from '../utils/audio';
-import { sanitizeClickodeProgram } from '../utils/holikIdentity';
+import {
+  encodeBase64Utf8,
+  sanitizeClickodeProgram,
+  sanitizeSavedScripts,
+} from '../utils/holikIdentity';
 
 interface ClickodePanelProps {
   program: ClickodeBlock[];
@@ -49,19 +53,23 @@ export const ClickodePanel: React.FC<ClickodePanelProps> = ({
   const [scriptName, setScriptName] = useState('');
   const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
   const [showTemplates, setShowTemplates] = useState(false);
+  const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) {
-          setSavedScripts(parsed);
-        }
+        setSavedScripts(sanitizeSavedScripts(parsed));
       }
     } catch {
       // Ignore storage read errors
     }
+    return () => {
+      if (feedbackTimerRef.current) {
+        clearTimeout(feedbackTimerRef.current);
+      }
+    };
   }, []);
 
   const persistScripts = (next: SavedClickodeScript[]) => {
@@ -75,8 +83,12 @@ export const ClickodePanel: React.FC<ClickodePanelProps> = ({
 
   const showTempMessage = (msg: string) => {
     setFeedbackMsg(msg);
-    setTimeout(() => {
-      setFeedbackMsg((prev) => (prev === msg ? null : prev));
+    if (feedbackTimerRef.current) {
+      clearTimeout(feedbackTimerRef.current);
+    }
+    feedbackTimerRef.current = setTimeout(() => {
+      setFeedbackMsg(null);
+      feedbackTimerRef.current = null;
     }, 2600);
   };
 
@@ -131,7 +143,7 @@ export const ClickodePanel: React.FC<ClickodePanelProps> = ({
     }
     const payload = JSON.stringify(program);
     try {
-      const encoded = btoa(unescape(encodeURIComponent(payload)));
+      const encoded = encodeBase64Utf8(payload);
       const shareUrl = `${window.location.origin}${window.location.pathname}?script=${encodeURIComponent(encoded)}`;
       if (navigator.clipboard?.writeText) {
         await navigator.clipboard.writeText(shareUrl);
@@ -292,6 +304,7 @@ export const ClickodePanel: React.FC<ClickodePanelProps> = ({
           ) : (
             program.map((block, idx) => {
               const meta = COMMAND_CATALOG[block.cmd];
+              if (!meta) return null;
               const condMeta = IF_CONDITIONS.find((c) => c.id === block.cond) || IF_CONDITIONS[0];
               return (
                 <div

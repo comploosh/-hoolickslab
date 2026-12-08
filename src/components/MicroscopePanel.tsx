@@ -57,10 +57,14 @@ export const MicroscopePanel: React.FC<MicroscopePanelProps> = ({
         if (rect.width > 0 && rect.height > 0) {
           const w = Math.floor(rect.width);
           const h = Math.floor(rect.height);
-          if (canvas.width !== w || canvas.height !== h) {
-            canvas.width = w;
-            canvas.height = h;
+          const dpr = Math.min(window.devicePixelRatio || 1, 2);
+          const targetW = w * dpr;
+          const targetH = h * dpr;
+          if (canvas.width !== targetW || canvas.height !== targetH) {
+            canvas.width = targetW;
+            canvas.height = targetH;
           }
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
           ctx.clearRect(0, 0, w, h);
 
@@ -399,20 +403,22 @@ export const MicroscopePanel: React.FC<MicroscopePanelProps> = ({
                 // Membrane callout (top-right edge)
                 const memPx = cx + magR * 0.72;
                 const memPy = cy - magR * 0.64;
+                const memLabelX = Math.min(w - 50, memPx + 18);
                 ctx.beginPath();
                 ctx.moveTo(memPx, memPy);
-                ctx.lineTo(memPx + 14, memPy - 10);
+                ctx.lineTo(Math.min(w - 52, memPx + 14), memPy - 10);
                 ctx.stroke();
-                ctx.fillText('ממברנה', memPx + 18, memPy - 8);
+                ctx.fillText('ממברנה', memLabelX, Math.max(14, memPy - 8));
 
                 // Nucleus callout (bottom-left)
                 const nPx = nucX - nucR * 0.72;
                 const nPy = nucY + nucR * 0.65;
+                const nucEndX = Math.max(48, nPx - 16);
                 ctx.beginPath();
                 ctx.moveTo(nPx, nPy);
-                ctx.lineTo(nPx - 16, nPy + 12);
+                ctx.lineTo(nucEndX, nPy + 12);
                 ctx.stroke();
-                ctx.fillText('גרעין', nPx - 44, nPy + 15);
+                ctx.fillText('גרעין', Math.max(8, nucEndX - 28), Math.min(h - 14, nPy + 15));
               }
 
               ctx.restore();

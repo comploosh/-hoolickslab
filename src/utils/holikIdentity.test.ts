@@ -2,12 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   computeProximityLinks,
+  decodeBase64Utf8,
+  encodeBase64Utf8,
   evaluateIfCondition,
   formatHolikOptionLabel,
   generateHolikIdentity,
   getHolikSpeciesInfo,
   HOLIK_SPECIES,
   sanitizeClickodeProgram,
+  sanitizeSavedScripts,
 } from './holikIdentity';
 import { getVideoDimensions, normalizeBattleChoreography } from './battleDirector';
 import {
@@ -229,6 +232,46 @@ test('ACADEMIC_ARTICLES includes 3 scholarly articles by Greek philosophers from
     assert.ok(art.findings.length > 50);
     assert.ok(art.conclusions.length > 50);
   }
+});
+
+test('encodeBase64Utf8 and decodeBase64Utf8 round-trip Hebrew and Clickode JSON cleanly without deprecated APIs', () => {
+  const sample = JSON.stringify([{ cmd: 'spawnN', num: 40 }, { cmd: 'swirl', num: 8 }]);
+  const encoded = encodeBase64Utf8(sample);
+  assert.equal(decodeBase64Utf8(encoded), sample);
+
+  const hebrewSample = 'מעבדת החוליקים — בדיקת תווים בעברית 123!';
+  assert.equal(decodeBase64Utf8(encodeBase64Utf8(hebrewSample)), hebrewSample);
+  assert.equal(decodeBase64Utf8('%%%invalid-base64%%%'), null);
+});
+
+test('sanitizeSavedScripts filters corrupted localStorage entries and keeps valid scripts', () => {
+  const cleaned = sanitizeSavedScripts([
+    null,
+    'bad',
+    { id: '', name: 'missing-id', program: [{ cmd: 'spawnN', num: 10 }] },
+    { id: 's1', name: 'empty-prog', program: [{ cmd: 'unknownCmd' }] },
+    {
+      id: 's2',
+      name: '  סקריפט תקין  ',
+      createdAt: 1700000000000,
+      program: [{ cmd: 'spawnN', num: 25 }, { cmd: 'badCmd' }],
+    },
+  ]);
+
+  assert.equal(cleaned.length, 1);
+  assert.equal(cleaned[0].id, 's2');
+  assert.equal(cleaned[0].name, 'סקריפט תקין');
+  assert.deepEqual(cleaned[0].program, [{ cmd: 'spawnN', num: 25 }]);
+});
+
+test('parseArticlesFromDocText handles CRLF line endings and leading spaces before field prefixes', () => {
+  const crlfDoc =
+    '=== מאמר ===\r\n  כותרת: בדיקת שורות חלונות\r\n  מחבר: חוקר\r\n  תקציר: תקציר תקין.\r\n\r\n';
+  const parsed = parseArticlesFromDocText(crlfDoc, 'doc-crlf-123');
+  assert.equal(parsed.length, 1);
+  assert.equal(parsed[0].title, 'בדיקת שורות חלונות');
+  assert.equal(parsed[0].author, 'חוקר');
+  assert.equal(parsed[0].abstract, 'תקציר תקין.');
 });
 
 

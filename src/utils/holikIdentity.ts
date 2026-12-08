@@ -3,6 +3,7 @@ import type {
   HolikParticle,
   HolikSpeciesId,
   IfConditionId,
+  SavedClickodeScript,
 } from '../types/holik';
 
 const LATIN_GENUS = [
@@ -102,7 +103,8 @@ const SYLLABLES_VOWEL = ['a', 'e', 'i', 'o', 'u'];
 const SYLLABLES_CODA = ['', 'n', 't', 'x', 'l', 'r', 's', 'k', 'm'];
 
 function seededUnit(seed: number): number {
-  const x = Math.sin(seed * 12.9898 + 78.233) * 43758.5453;
+  const safeSeed = Number.isFinite(seed) ? seed : 0;
+  const x = Math.sin(safeSeed * 12.9898 + 78.233) * 43758.5453;
   return x - Math.floor(x);
 }
 
@@ -261,4 +263,45 @@ export function sanitizeClickodeProgram(raw: unknown): ClickodeBlock[] | null {
     cleaned.push(block);
   }
   return cleaned.length > 0 ? cleaned : null;
+}
+
+export function sanitizeSavedScripts(raw: unknown): SavedClickodeScript[] {
+  if (!Array.isArray(raw)) return [];
+  const valid: SavedClickodeScript[] = [];
+  for (const item of raw.slice(0, 15)) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    const id = typeof rec.id === 'string' && rec.id.trim() ? rec.id : '';
+    const name = typeof rec.name === 'string' && rec.name.trim() ? rec.name.trim() : '';
+    const program = sanitizeClickodeProgram(rec.program);
+    if (!id || !name || !program) continue;
+    const createdAt =
+      typeof rec.createdAt === 'number' && Number.isFinite(rec.createdAt)
+        ? rec.createdAt
+        : Date.now();
+    valid.push({ id, name, createdAt, program });
+  }
+  return valid;
+}
+
+export function encodeBase64Utf8(text: string): string {
+  const bytes = new TextEncoder().encode(text);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary);
+}
+
+export function decodeBase64Utf8(encoded: string): string | null {
+  try {
+    const binary = atob(encoded);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return new TextDecoder().decode(bytes);
+  } catch {
+    return null;
+  }
 }

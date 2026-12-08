@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { PALETTE_LABELS } from '../data/clickodeCatalog';
 import type { AiChatMessage, PaletteId, ToolId } from '../types/holik';
 
@@ -47,6 +47,15 @@ export const AiChatPanel: React.FC<AiChatPanelProps> = ({
   const [input, setInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const msgSeqRef = useRef(1);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   const scrollToBottom = () => {
     requestAnimationFrame(() => {
@@ -61,7 +70,7 @@ export const AiChatPanel: React.FC<AiChatPanelProps> = ({
     if (!q || isLoading) return;
 
     const userMsg: AiChatMessage = {
-      id: `u_${Date.now()}`,
+      id: `u_${Date.now()}_${msgSeqRef.current++}`,
       role: 'user',
       text: q,
     };
@@ -98,12 +107,14 @@ export const AiChatPanel: React.FC<AiChatPanelProps> = ({
         }),
       });
 
-      const data = await res.json();
-      if (!res.ok || !data.reply) {
+      const data = await res.json().catch(() => null);
+      if (!isMountedRef.current) return;
+
+      if (!res.ok || !data?.reply) {
         setMessages((prev) => [
           ...prev,
           {
-            id: `err_${Date.now()}`,
+            id: `err_${Date.now()}_${msgSeqRef.current++}`,
             role: 'error',
             text: data?.message || 'אירעה שגיאה בקבלת תשובה מהמודל.',
           },
@@ -112,24 +123,27 @@ export const AiChatPanel: React.FC<AiChatPanelProps> = ({
         setMessages((prev) => [
           ...prev,
           {
-            id: `m_${Date.now()}`,
+            id: `m_${Date.now()}_${msgSeqRef.current++}`,
             role: 'model',
             text: data.reply,
           },
         ]);
       }
     } catch {
+      if (!isMountedRef.current) return;
       setMessages((prev) => [
         ...prev,
         {
-          id: `err_${Date.now()}`,
+          id: `err_${Date.now()}_${msgSeqRef.current++}`,
           role: 'error',
           text: 'שגיאת חיבור לשרת חוליק AI. ודאו שהשרת פועל ונסו שוב.',
         },
       ]);
     } finally {
-      setIsLoading(false);
-      scrollToBottom();
+      if (isMountedRef.current) {
+        setIsLoading(false);
+        scrollToBottom();
+      }
     }
   };
 
