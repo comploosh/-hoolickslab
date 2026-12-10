@@ -71,7 +71,7 @@ function buildHolikSystemInstruction(ctx?: StageContext): string {
 ${stageBlock}`;
 }
 
-app.post('/api/ai/chat', async (req, res) => {
+async function handleAiChat(req: express.Request, res: express.Response) {
   try {
     const ai = getAiClient();
     if (!ai) {
@@ -164,9 +164,9 @@ app.post('/api/ai/chat', async (req, res) => {
             : `שגיאה בתקשורת עם Gemini: ${msg}`,
     });
   }
-});
+}
 
-app.post('/api/history/battle-director', async (req, res) => {
+async function handleBattleDirector(req: express.Request, res: express.Response) {
   try {
     const ai = getAiClient();
     if (!ai) {
@@ -302,6 +302,42 @@ app.post('/api/history/battle-director', async (req, res) => {
             : `שגיאה בתכנון סרטון הקרב: ${msg}`,
     });
   }
+}
+
+app.post('/api/ai/chat', handleAiChat);
+app.post('/api/history/battle-director', handleBattleDirector);
+app.post('/api/gemini', async (req, res) => {
+  const body = (req.body ?? {}) as { action?: string; message?: string; contents?: unknown };
+  if (body.action === 'battle-director') {
+    await handleBattleDirector(req, res);
+    return;
+  }
+  if (body.action === 'chat' || typeof body.message === 'string') {
+    await handleAiChat(req, res);
+    return;
+  }
+  if (Array.isArray(body.contents) && body.contents.length > 0) {
+    try {
+      const ai = getAiClient();
+      if (!ai) {
+        res.status(500).json({
+          error: 'MISSING_API_KEY',
+          message: 'לא הוגדר מפתח GEMINI_API_KEY בשרת. יש להגדיר אותו בחלונית Settings > Secrets.',
+        });
+        return;
+      }
+      const response = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: body.contents,
+      });
+      res.json({ text: response.text ?? '' });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      res.status(500).json({ error: 'GEMINI_ERROR', message: msg });
+    }
+    return;
+  }
+  res.status(400).json({ error: 'INVALID_INPUT', message: 'חסרה פעולה או תוכן תקין לבקשה.' });
 });
 
 app.use((err: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {

@@ -29,8 +29,13 @@ import {
   bounceParticleOffSegment,
   computeSlingshotVelocity,
   createEmptyLeaderboard,
+  createSeededRng,
   formatShareScoreText,
   GAME_CATALOG,
+  generatePortalLayout,
+  generateSlingshotLayout,
+  getDailyChallengeDateKey,
+  loadDailyLeaderboard,
   recordLeaderboardRun,
   sanitizeLeaderboard,
 } from './holikGames';
@@ -352,6 +357,38 @@ test('formatShareScoreText and physics helpers compute share copy, barrier refle
   const launch = computeSlingshotVelocity(100, 300, -100, 300, 95, 0.2);
   assert.equal(launch.powerRatio, 1);
   assert.ok(Math.abs(launch.vx - 19) < 0.01);
+});
+
+test('Daily Challenge layouts and PRNG produce identical obstacle layouts for the same date and distinct layouts across dates', () => {
+  const dateA = getDailyChallengeDateKey(new Date('2026-12-10T12:00:00Z'));
+  const dateB = getDailyChallengeDateKey(new Date('2026-12-11T12:00:00Z'));
+  assert.equal(dateA, '2026-12-10');
+  assert.equal(dateB, '2026-12-11');
+
+  const rng1 = createSeededRng(`${dateA}:catcher:stream`);
+  const rng2 = createSeededRng(`${dateA}:catcher:stream`);
+  assert.deepEqual(
+    [rng1(), rng1(), rng1()],
+    [rng2(), rng2(), rng2()]
+  );
+
+  const portalA1 = generatePortalLayout(1, 760, 470, dateA);
+  const portalA2 = generatePortalLayout(1, 760, 470, dateA);
+  const portalB1 = generatePortalLayout(1, 760, 470, dateB);
+  assert.deepEqual(portalA1, portalA2);
+  assert.notDeepEqual(portalA1.voids, portalB1.voids);
+  assert.ok(portalA1.staticWalls.length >= 1);
+
+  const slingA1 = generateSlingshotLayout(2, 760, 470, dateA);
+  const slingA2 = generateSlingshotLayout(2, 760, 470, dateA);
+  assert.deepEqual(slingA1, slingA2);
+
+  const dailyEmpty = loadDailyLeaderboard(dateA, null);
+  assert.equal(dailyEmpty.dateKey, dateA);
+  assert.equal(dailyEmpty.entries.portal.bestScore, 0);
+
+  const dailyTxt = formatShareScoreText('portal', 880, 'https://workers.dev', 'daily', dateA);
+  assert.match(dailyTxt, /אתגר יומי 2026-12-10/);
 });
 
 

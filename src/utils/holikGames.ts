@@ -1,9 +1,11 @@
 export type HolikGameId = 'portal' | 'catcher' | 'slingshot';
+export type HolikGameMode = 'classic' | 'daily';
 
 export interface GameRunRecord {
   score: number;
   level: number;
   date: string;
+  playerName?: string;
 }
 
 export interface GameLeaderboardEntry {
@@ -13,6 +15,11 @@ export interface GameLeaderboardEntry {
 }
 
 export type HolikGamesLeaderboard = Record<HolikGameId, GameLeaderboardEntry>;
+
+export interface DailyLeaderboardState {
+  dateKey: string;
+  entries: HolikGamesLeaderboard;
+}
 
 export interface GameCatalogItem {
   id: HolikGameId;
@@ -24,6 +31,8 @@ export interface GameCatalogItem {
 }
 
 export const HOLIK_GAMES_STORAGE_KEY = 'holik_games_leaderboard_v1';
+export const HOLIK_DAILY_STORAGE_KEY = 'holik_games_daily_v1';
+export const HOLIK_PLAYER_NAME_KEY = 'holik_player_name_v1';
 export const DEFAULT_SITE_URL = 'https://workers.dev';
 
 export const GAME_CATALOG: GameCatalogItem[] = [
@@ -56,6 +65,167 @@ export const GAME_CATALOG: GameCatalogItem[] = [
   },
 ];
 
+export function getDailyChallengeDateKey(now: Date = new Date()): string {
+  return now.toISOString().slice(0, 10);
+}
+
+/**
+ * Deterministic Mulberry32 PRNG seeded from FNV-1a hash of the input string.
+ * Guarantees identical obstacle layouts for all players on the same calendar date.
+ */
+export function createSeededRng(seedStr: string): () => number {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < seedStr.length; i++) {
+    h ^= seedStr.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  let state = h >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+export interface DailyPortalObstacleLayout {
+  portalX: number;
+  portalY: number;
+  portalR: number;
+  portalQuota: number;
+  voids: { x: number; y: number; r: number; phase: number }[];
+  staticWalls: { x1: number; y1: number; x2: number; y2: number }[];
+}
+
+export function generatePortalLayout(
+  level: number,
+  width: number,
+  height: number,
+  dailyDateKey?: string | null
+): DailyPortalObstacleLayout {
+  const rng = dailyDateKey
+    ? createSeededRng(`${dailyDateKey}:portal:level:${level}`)
+    : Math.random;
+
+  const portalX = dailyDateKey
+    ? Math.max(width * 0.68, Math.min(width - 72, width * (0.7 + rng() * 0.18)))
+    : Math.max(width * 0.72, width - 110);
+
+  const portalY = dailyDateKey
+    ? Math.max(92, Math.min(height - 84, height * (0.24 + rng() * 0.56)))
+    : Math.max(100, Math.min(height - 90, height * (0.35 + (level % 3) * 0.2)));
+
+  const portalR = Math.max(24, 32 - level);
+  const portalQuota = 8 + level * 3;
+  const voidCount = dailyDateKey ? Math.min(6, level + 1) : Math.min(5, level);
+
+  const voids: { x: number; y: number; r: number; phase: number }[] = [];
+  for (let i = 0; i < voidCount; i++) {
+    const x = dailyDateKey
+      ? width * (0.28 + ((i + 0.35) / Math.max(1, voidCount)) * 0.42) + (rng() - 0.5) * 28
+      : width * (0.34 + (i / Math.max(1, voidCount)) * 0.34);
+    const y = dailyDateKey
+      ? Math.max(108, Math.min(height - 88, height * (0.2 + rng() * 0.6)))
+      : Math.max(115, Math.min(height - 95, height * (0.28 + ((i * 0.27) % 0.52))));
+
+    voids.push({
+      x: Math.max(80, Math.min(width - 90, x)),
+      y,
+      r: 19 + Math.min(9, level * 1.5),
+      phase: dailyDateKey ? rng() * Math.PI * 2 : i * 1.6,
+    });
+  }
+
+  const staticWalls: { x1: number; y1: number; x2: number; y2: number }[] = [];
+  if (dailyDateKey) {
+    const wallCount = Math.min(3, Math.ceil(level / 2));
+    for (let w = 0; w < wallCount; w++) {
+      const cx = width * (0.32 + w * 0.19) + (rng() - 0.5) * 24;
+      const cy = height * (0.28 + rng() * 0.44);
+      const angle = (rng() - 0.5) * 1.2;
+      const halfLen = 42 + rng() * 22;
+      staticWalls.push({
+        x1: cx - Math.cos(angle) * halfLen,
+        y1: cy - Math.sin(angle) * halfLen,
+        x2: cx + Math.cos(angle) * halfLen,
+        y2: cy + Math.sin(angle) * halfLen,
+      });
+    }
+  }
+
+  return { portalX, portalY, portalR, portalQuota, voids, staticWalls };
+}
+
+export interface DailySlingshotTargetSpec {
+  x: number;
+  y: number;
+  baseY: number;
+  r: number;
+  hp: number;
+  maxHp: number;
+  kind: 'amber' | 'cyan' | 'bonus';
+  moveAmp: number;
+  moveSpeed: number;
+  phase: number;
+}
+
+export interface DailySlingshotLayout {
+  targets: DailySlingshotTargetSpec[];
+  bumper: { x1: number; y1: number; x2: number; y2: number };
+}
+
+export function generateSlingshotLayout(
+  level: number,
+  width: number,
+  height: number,
+  dailyDateKey?: string | null
+): DailySlingshotLayout {
+  const rng = dailyDateKey
+    ? createSeededRng(`${dailyDateKey}:slingshot:level:${level}`)
+    : Math.random;
+
+  const targetCount = Math.min(10, 4 + level);
+  const targets: DailySlingshotTargetSpec[] = [];
+  const minX = Math.max(width * 0.48, 280);
+  const maxX = Math.max(minX + 80, width - 56);
+  const minY = 72;
+  const maxY = Math.max(minY + 120, height - 88);
+
+  for (let i = 0; i < targetCount; i++) {
+    const colRatio = targetCount > 1 ? i / (targetCount - 1) : 0.5;
+    const x = minX + colRatio * (maxX - minX) + (rng() - 0.5) * 28;
+    const baseY = dailyDateKey
+      ? minY + rng() * Math.max(60, maxY - minY)
+      : minY + ((i * 73) % Math.max(60, maxY - minY));
+    const isBonus = i === targetCount - 1 && level >= 1;
+    const isCyan = !isBonus && level >= 2 && i % 2 === 1;
+
+    targets.push({
+      x: Math.max(minX, Math.min(maxX, x)),
+      y: baseY,
+      baseY,
+      r: isBonus ? 17 : isCyan ? 20 : 18,
+      hp: isCyan ? 2 : 1,
+      maxHp: isCyan ? 2 : 1,
+      kind: isBonus ? 'bonus' : isCyan ? 'cyan' : 'amber',
+      moveAmp: level >= 2 || dailyDateKey ? Math.min(48, 12 + level * 6) : 0,
+      moveSpeed: 0.025 + (i % 3) * 0.008,
+      phase: dailyDateKey ? rng() * Math.PI * 2 : i * 1.1,
+    });
+  }
+
+  const bx = dailyDateKey ? width * (0.37 + rng() * 0.09) : width * 0.42;
+  const topY = dailyDateKey
+    ? Math.max(85, height * (0.24 + rng() * 0.25))
+    : Math.max(95, height * 0.34);
+  const botY = Math.min(height - 70, topY + 90 + Math.min(60, level * 12));
+
+  return {
+    targets,
+    bumper: { x1: bx, y1: topY, x2: bx, y2: botY },
+  };
+}
+
 export function createEmptyLeaderboard(): HolikGamesLeaderboard {
   return {
     portal: { bestScore: 0, gamesPlayed: 0, topRuns: [] },
@@ -79,15 +249,21 @@ export function sanitizeLeaderboard(raw: unknown): HolikGamesLeaderboard {
       for (const item of rec.topRuns) {
         if (!item || typeof item !== 'object') continue;
         const r = item as Record<string, unknown>;
-        const score = typeof r.score === 'number' && Number.isFinite(r.score) && r.score >= 0
-          ? Math.floor(r.score)
-          : null;
-        const level = typeof r.level === 'number' && Number.isFinite(r.level) && r.level >= 1
-          ? Math.floor(r.level)
-          : 1;
+        const score =
+          typeof r.score === 'number' && Number.isFinite(r.score) && r.score >= 0
+            ? Math.floor(r.score)
+            : null;
+        const level =
+          typeof r.level === 'number' && Number.isFinite(r.level) && r.level >= 1
+            ? Math.floor(r.level)
+            : 1;
         const date = typeof r.date === 'string' && r.date.trim() ? r.date.trim().slice(0, 32) : '';
+        const playerName =
+          typeof r.playerName === 'string' && r.playerName.trim()
+            ? r.playerName.trim().slice(0, 24)
+            : undefined;
         if (score !== null && score > 0) {
-          topRuns.push({ score, level, date });
+          topRuns.push(playerName ? { score, level, date, playerName } : { score, level, date });
         }
       }
     }
@@ -131,12 +307,59 @@ export function loadLeaderboard(storage?: Pick<Storage, 'getItem'> | null): Holi
   }
 }
 
+export function loadDailyLeaderboard(
+  dateKey: string,
+  storage?: Pick<Storage, 'getItem'> | null
+): DailyLeaderboardState {
+  const target =
+    storage !== undefined
+      ? storage
+      : typeof window !== 'undefined'
+        ? window.localStorage
+        : null;
+  const empty: DailyLeaderboardState = { dateKey, entries: createEmptyLeaderboard() };
+  if (!target) return empty;
+  try {
+    const raw = target.getItem(HOLIK_DAILY_STORAGE_KEY);
+    if (!raw) return empty;
+    const parsed = JSON.parse(raw) as { dateKey?: unknown; entries?: unknown };
+    if (parsed?.dateKey !== dateKey) {
+      return empty;
+    }
+    return {
+      dateKey,
+      entries: sanitizeLeaderboard(parsed.entries),
+    };
+  } catch {
+    return empty;
+  }
+}
+
+export function saveDailyLeaderboard(
+  state: DailyLeaderboardState,
+  storage?: Pick<Storage, 'setItem'> | null
+): void {
+  const target =
+    storage !== undefined
+      ? storage
+      : typeof window !== 'undefined'
+        ? window.localStorage
+        : null;
+  if (!target) return;
+  try {
+    target.setItem(HOLIK_DAILY_STORAGE_KEY, JSON.stringify(state));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
 export function recordLeaderboardRun(
   current: HolikGamesLeaderboard,
   gameId: HolikGameId,
   score: number,
   level: number,
-  dateLabel?: string
+  dateLabel?: string,
+  playerName?: string
 ): { next: HolikGamesLeaderboard; isNewRecord: boolean } {
   const cleanScore = Math.max(0, Math.floor(Number.isFinite(score) ? score : 0));
   const cleanLevel = Math.max(1, Math.floor(Number.isFinite(level) ? level : 1));
@@ -150,11 +373,14 @@ export function recordLeaderboardRun(
       month: '2-digit',
     });
 
+  const cleanName = playerName?.trim().slice(0, 24);
+  const runEntry: GameRunRecord = cleanName
+    ? { score: cleanScore, level: cleanLevel, date: stamp, playerName: cleanName }
+    : { score: cleanScore, level: cleanLevel, date: stamp };
+
   const nextRuns =
     cleanScore > 0
-      ? [...prevEntry.topRuns, { score: cleanScore, level: cleanLevel, date: stamp }]
-          .sort((a, b) => b.score - a.score)
-          .slice(0, 5)
+      ? [...prevEntry.topRuns, runEntry].sort((a, b) => b.score - a.score).slice(0, 5)
       : prevEntry.topRuns.slice(0, 5);
 
   const next: HolikGamesLeaderboard = {
@@ -194,18 +420,17 @@ export function getGameMeta(gameId: HolikGameId): GameCatalogItem {
 export function formatShareScoreText(
   gameId: HolikGameId,
   score: number,
-  siteUrl: string = DEFAULT_SITE_URL
+  siteUrl: string = DEFAULT_SITE_URL,
+  mode: HolikGameMode = 'classic',
+  dailyDateKey?: string
 ): string {
   const meta = getGameMeta(gameId);
   const cleanScore = Math.max(0, Math.floor(Number.isFinite(score) ? score : 0));
   const cleanUrl = siteUrl.trim() || DEFAULT_SITE_URL;
-  return `🏆 שיא חדש במעבדת החוליקים!\n🎮 משחק: ${meta.title}\n⭐ שיא: ${cleanScore.toLocaleString('he-IL')} נקודות\nבואו לשחק ולנסות לשבור את השיא: ${cleanUrl}`;
+  const modeLabel = mode === 'daily' && dailyDateKey ? ` (אתגר יומי ${dailyDateKey})` : '';
+  return `🏆 שיא חדש במעבדת החוליקים!\n🎮 משחק: ${meta.title}${modeLabel}\n⭐ שיא: ${cleanScore.toLocaleString('he-IL')} נקודות\nבואו לשחק ולנסות לשבור את השיא: ${cleanUrl}`;
 }
 
-/**
- * Pure line-segment reflection helper for the Portal game deflectors.
- * Checks intersection/proximity of particle circle (x, y, r) against segment (x1,y1)-(x2,y2).
- */
 export function bounceParticleOffSegment(
   x: number,
   y: number,
@@ -242,7 +467,6 @@ export function bounceParticleOffSegment(
   const ny = dy / dist;
   const dot = vx * nx + vy * ny;
 
-  // Push outside capsule radius
   const pushedX = closestX + nx * minDist;
   const pushedY = closestY + ny * minDist;
 
@@ -255,9 +479,6 @@ export function bounceParticleOffSegment(
   return { hit: true, x: pushedX, y: pushedY, vx: rvx, vy: rvy };
 }
 
-/**
- * Computes slingshot launch velocity from pull vector, clamped cleanly to maxPull.
- */
 export function computeSlingshotVelocity(
   anchorX: number,
   anchorY: number,

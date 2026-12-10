@@ -146,10 +146,11 @@ export const HistoryPanel: React.FC = () => {
     }));
 
     try {
-      const res = await fetch('/api/history/battle-director', {
+      const res = await fetch('/api/gemini', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          action: 'battle-director',
           eraTitle: era.eraTitle,
           battleTitle: era.battleTitle,
           horrorThreat: era.horrorThreat,

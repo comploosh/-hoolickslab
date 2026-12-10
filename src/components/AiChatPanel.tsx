@@ -96,10 +96,11 @@ export const AiChatPanel: React.FC<AiChatPanelProps> = ({
         .slice(0, -1)
         .map((m) => ({ role: m.role as 'user' | 'model', text: m.text }));
 
-      const res = await fetch('/api/ai/chat', {
+      const res = await fetch('/api/gemini', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          action: 'chat',
           message: q,
           history: apiHistory,
           stageContext: {

@@ -1,16 +1,25 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { playTone } from '../utils/audio';
 import {
   bounceParticleOffSegment,
   computeSlingshotVelocity,
+  createSeededRng,
+  type DailyLeaderboardState,
   DEFAULT_SITE_URL,
   formatShareScoreText,
   GAME_CATALOG,
+  generatePortalLayout,
+  generateSlingshotLayout,
+  getDailyChallengeDateKey,
   getGameMeta,
+  HOLIK_PLAYER_NAME_KEY,
   type HolikGameId,
+  type HolikGameMode,
   type HolikGamesLeaderboard,
+  loadDailyLeaderboard,
   loadLeaderboard,
   recordLeaderboardRun,
+  saveDailyLeaderboard,
   saveLeaderboard,
 } from '../utils/holikGames';
 
@@ -174,15 +183,45 @@ function drawLivingHolik(
   ctx.restore();
 }
 
-export const GamesPanel: React.FC = () => {
+export interface GamesPanelProps {
+  dailyRecordsOverride?: HolikGamesLeaderboard | null;
+  onSubmitDailyRun?: (
+    dateKey: string,
+    gameId: HolikGameId,
+    playerName: string,
+    score: number,
+    level: number
+  ) => Promise<void> | void;
+  isDailySharedConnected?: boolean;
+}
+
+export const GamesPanel: React.FC<GamesPanelProps> = ({
+  dailyRecordsOverride,
+  onSubmitDailyRun,
+  isDailySharedConnected = false,
+}) => {
+  const dailyDateKey = useMemo(() => getDailyChallengeDateKey(), []);
   const [selectedGame, setSelectedGame] = useState<HolikGameId>('portal');
+  const [gameMode, setGameMode] = useState<HolikGameMode>('classic');
   const [phase, setPhase] = useState<GamePhase>('MENU');
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
   const [leaderboard, setLeaderboard] = useState<HolikGamesLeaderboard>(() => loadLeaderboard());
+  const [dailyBoard, setDailyBoard] = useState<DailyLeaderboardState>(() =>
+    loadDailyLeaderboard(dailyDateKey)
+  );
+  const [playerName, setPlayerName] = useState<string>(() => {
+    try {
+      const saved = typeof window !== 'undefined' ? window.localStorage.getItem(HOLIK_PLAYER_NAME_KEY) : '';
+      return saved?.trim() || 'חוקר חוליקים';
+    } catch {
+      return 'חוקר חוליקים';
+    }
+  });
   const [lastRunResult, setLastRunResult] = useState<{
     score: number;
     level: number;
     isNewRecord: boolean;
+    mode: HolikGameMode;
   } | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
@@ -191,9 +230,10 @@ export const GamesPanel: React.FC = () => {
   const stageSizeRef = useRef({ width: 760, height: 470 });
   const phaseRef = useRef<GamePhase>('MENU');
   const selectedGameRef = useRef<HolikGameId>('portal');
+  const gameModeRef = useRef<HolikGameMode>('classic');
+  const playerNameRef = useRef<string>(playerName);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Mutable engine refs reset cleanly at each game start
   const engineRef = useRef({
     score: 0,
     level: 1,
@@ -205,9 +245,11 @@ export const GamesPanel: React.FC = () => {
     sparks: [] as SparkParticle[],
     notices: [] as FloatingNotice[],
     shakeFrames: 0,
+    dailyRng: Math.random as () => number,
     // Portal state
     portalHoliks: [] as PortalHolik[],
     barriers: [] as PortalBarrier[],
+    staticWalls: [] as PortalBarrier[],
     voids: [] as PortalVoid[],
     portalX: 620,
     portalY: 360,
@@ -242,6 +284,14 @@ export const GamesPanel: React.FC = () => {
   useEffect(() => {
     selectedGameRef.current = selectedGame;
   }, [selectedGame]);
+
+  useEffect(() => {
+    gameModeRef.current = gameMode;
+  }, [gameMode]);
+
+  useEffect(() => {
+    playerNameRef.current = playerName;
+  }, [playerName]);
 
   useEffect(() => {
     return () => {
@@ -286,68 +336,49 @@ export const GamesPanel: React.FC = () => {
     notices.push({ x, y, vy: -1.1, text, color, alpha: 1 });
   }, []);
 
-  const setupSlingshotStage = useCallback((lvl: number, width: number, height: number) => {
-    const eng = engineRef.current;
-    eng.slingAnchorX = Math.max(85, Math.min(150, width * 0.17));
-    eng.slingAnchorY = Math.max(210, height * 0.72);
-    eng.slingPullX = eng.slingAnchorX;
-    eng.slingPullY = eng.slingAnchorY;
-    eng.slingPulling = false;
-    eng.projectile = null;
+  const setupSlingshotStage = useCallback(
+    (lvl: number, width: number, height: number, mode: HolikGameMode) => {
+      const eng = engineRef.current;
+      eng.slingAnchorX = Math.max(85, Math.min(150, width * 0.17));
+      eng.slingAnchorY = Math.max(210, height * 0.72);
+      eng.slingPullX = eng.slingAnchorX;
+      eng.slingPullY = eng.slingAnchorY;
+      eng.slingPulling = false;
+      eng.projectile = null;
 
-    const targetCount = Math.min(10, 4 + lvl);
-    const nextTargets: SlingshotTarget[] = [];
-    const minX = Math.max(width * 0.48, 280);
-    const maxX = Math.max(minX + 80, width - 56);
-    const minY = 72;
-    const maxY = Math.max(minY + 120, height - 88);
+      const layout = generateSlingshotLayout(
+        lvl,
+        width,
+        height,
+        mode === 'daily' ? dailyDateKey : null
+      );
+      eng.targets = layout.targets.map((t) => ({ ...t }));
+      eng.slingshotBumper = { ...layout.bumper };
+    },
+    [dailyDateKey]
+  );
 
-    for (let i = 0; i < targetCount; i++) {
-      const colRatio = targetCount > 1 ? i / (targetCount - 1) : 0.5;
-      const x = minX + colRatio * (maxX - minX) + (Math.random() - 0.5) * 28;
-      const baseY = minY + ((i * 73) % Math.max(60, maxY - minY));
-      const isBonus = i === targetCount - 1 && lvl >= 1;
-      const isCyan = !isBonus && lvl >= 2 && i % 2 === 1;
-      nextTargets.push({
-        x: Math.max(minX, Math.min(maxX, x)),
-        y: baseY,
-        baseY,
-        r: isBonus ? 17 : isCyan ? 20 : 18,
-        hp: isCyan ? 2 : 1,
-        maxHp: isCyan ? 2 : 1,
-        kind: isBonus ? 'bonus' : isCyan ? 'cyan' : 'amber',
-        moveAmp: lvl >= 2 ? Math.min(48, 12 + lvl * 6) : 0,
-        moveSpeed: 0.025 + (i % 3) * 0.008,
-        phase: i * 1.1,
-      });
-    }
-    eng.targets = nextTargets;
+  const setupPortalLevel = useCallback(
+    (lvl: number, width: number, height: number, mode: HolikGameMode) => {
+      const eng = engineRef.current;
+      const layout = generatePortalLayout(
+        lvl,
+        width,
+        height,
+        mode === 'daily' ? dailyDateKey : null
+      );
+      eng.portalX = layout.portalX;
+      eng.portalY = layout.portalY;
+      eng.portalR = layout.portalR;
+      eng.portalProgress = 0;
+      eng.portalQuota = layout.portalQuota;
+      eng.voids = layout.voids.map((v) => ({ ...v }));
+      eng.staticWalls = layout.staticWalls.map((w) => ({ ...w }));
+    },
+    [dailyDateKey]
+  );
 
-    const bx = width * 0.42;
-    const topY = Math.max(95, height * 0.34);
-    const botY = Math.min(height - 70, topY + 90 + Math.min(60, lvl * 12));
-    eng.slingshotBumper = { x1: bx, y1: topY, x2: bx, y2: botY };
-  }, []);
-
-  const setupPortalLevel = useCallback((lvl: number, width: number, height: number) => {
-    const eng = engineRef.current;
-    eng.portalX = Math.max(width * 0.72, width - 110);
-    eng.portalY = Math.max(100, Math.min(height - 90, height * (0.35 + ((lvl % 3) * 0.2))));
-    eng.portalR = Math.max(24, 32 - lvl);
-    eng.portalProgress = 0;
-    eng.portalQuota = 8 + lvl * 3;
-    const voidCount = Math.min(5, lvl);
-    const voids: PortalVoid[] = [];
-    for (let i = 0; i < voidCount; i++) {
-      voids.push({
-        x: width * (0.34 + (i / Math.max(1, voidCount)) * 0.34),
-        y: Math.max(115, Math.min(height - 95, height * (0.28 + ((i * 0.27) % 0.52)))),
-        r: 20 + Math.min(8, lvl * 1.5),
-        phase: i * 1.6,
-      });
-    }
-    eng.voids = voids;
-  }, []);
+  const activeDailyEntries = dailyRecordsOverride ?? dailyBoard.entries;
 
   const finishGame = useCallback(
     (finalScore: number, finalLevel: number) => {
@@ -356,6 +387,34 @@ export const GamesPanel: React.FC = () => {
       setPhase('GAME_OVER');
 
       const gameId = selectedGameRef.current;
+      const mode = gameModeRef.current;
+      const cleanName = playerNameRef.current.trim() || 'חוקר חוליקים';
+
+      if (mode === 'daily') {
+        const { next, isNewRecord } = recordLeaderboardRun(
+          dailyBoard.entries,
+          gameId,
+          finalScore,
+          finalLevel,
+          dailyDateKey,
+          cleanName
+        );
+        const updatedDaily: DailyLeaderboardState = { dateKey: dailyDateKey, entries: next };
+        setDailyBoard(updatedDaily);
+        saveDailyLeaderboard(updatedDaily);
+        if (onSubmitDailyRun && finalScore > 0) {
+          void onSubmitDailyRun(dailyDateKey, gameId, cleanName, Math.floor(finalScore), finalLevel);
+        }
+        setLastRunResult({
+          score: Math.floor(finalScore),
+          level: finalLevel,
+          isNewRecord,
+          mode,
+        });
+        playTone(isNewRecord ? 740 : 340, 0.22, isNewRecord ? 'triangle' : 'sine', 0.08);
+        return;
+      }
+
       const { next, isNewRecord } = recordLeaderboardRun(
         leaderboard,
         gameId,
@@ -364,15 +423,21 @@ export const GamesPanel: React.FC = () => {
       );
       setLeaderboard(next);
       saveLeaderboard(next);
-      setLastRunResult({ score: Math.floor(finalScore), level: finalLevel, isNewRecord });
+      setLastRunResult({
+        score: Math.floor(finalScore),
+        level: finalLevel,
+        isNewRecord,
+        mode,
+      });
       playTone(isNewRecord ? 740 : 340, 0.22, isNewRecord ? 'triangle' : 'sine', 0.08);
     },
-    [leaderboard]
+    [dailyBoard.entries, dailyDateKey, leaderboard, onSubmitDailyRun]
   );
 
   const startGame = useCallback(
     (overrideGame?: HolikGameId) => {
       const gameId = overrideGame ?? selectedGame;
+      const mode = gameModeRef.current;
       if (overrideGame) {
         setSelectedGame(overrideGame);
         selectedGameRef.current = overrideGame;
@@ -392,26 +457,32 @@ export const GamesPanel: React.FC = () => {
       eng.shakeFrames = 0;
       eng.portalHoliks = [];
       eng.barriers = [];
+      eng.staticWalls = [];
       eng.dragStart = null;
       eng.dragCurr = null;
       eng.drops = [];
       eng.dropTimer = gameId === 'catcher' ? 780 : 0;
       eng.basketX = width / 2;
       eng.basketTargetX = width / 2;
+      eng.dailyRng =
+        mode === 'daily'
+          ? createSeededRng(`${dailyDateKey}:${gameId}:stream`)
+          : Math.random;
 
       if (gameId === 'portal') {
-        setupPortalLevel(1, width, height);
-        // Helpful starter barrier so player immediately sees how deflection works
-        eng.barriers = [
-          {
-            x1: width * 0.2,
-            y1: height * 0.56,
-            x2: width * 0.42,
-            y2: height * 0.68,
-          },
-        ];
+        setupPortalLevel(1, width, height, mode);
+        if (mode === 'classic') {
+          eng.barriers = [
+            {
+              x1: width * 0.2,
+              y1: height * 0.56,
+              x2: width * 0.42,
+              y2: height * 0.68,
+            },
+          ];
+        }
       } else if (gameId === 'slingshot') {
-        setupSlingshotStage(1, width, height);
+        setupSlingshotStage(1, width, height, mode);
       }
 
       setHud({
@@ -430,7 +501,7 @@ export const GamesPanel: React.FC = () => {
       setPhase('PLAYING');
       playTone(580, 0.1, 'triangle', 0.07);
     },
-    [selectedGame, setupPortalLevel, setupSlingshotStage]
+    [dailyDateKey, selectedGame, setupPortalLevel, setupSlingshotStage]
   );
 
   // Sync canvas dimensions cleanly with container
@@ -471,7 +542,7 @@ export const GamesPanel: React.FC = () => {
     };
   }, []);
 
-  // Keyboard bindings for Catcher & Escape
+  // Keyboard bindings for Catcher
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') {
@@ -516,6 +587,8 @@ export const GamesPanel: React.FC = () => {
       const { width, height } = stageSizeRef.current;
       const eng = engineRef.current;
       const gameId = selectedGameRef.current;
+      const mode = gameModeRef.current;
+      const rng = mode === 'daily' ? eng.dailyRng : Math.random;
 
       ctx.clearRect(0, 0, width, height);
       ctx.save();
@@ -535,7 +608,6 @@ export const GamesPanel: React.FC = () => {
           return;
         }
 
-        // Emitter nozzle
         const emitX = Math.max(54, width * 0.12);
         const emitY = 58;
         ctx.save();
@@ -554,18 +626,17 @@ export const GamesPanel: React.FC = () => {
           eng.spawnTimer = 0;
           const colors = ['#fbbf24', '#f59e0b', '#38bdf8', '#fde68a', '#fb923c'];
           eng.portalHoliks.push({
-            x: emitX + (Math.random() - 0.5) * 10,
+            x: emitX + (rng() - 0.5) * 10,
             y: emitY + 10,
-            vx: 1.5 + Math.random() * 1.4,
-            vy: 0.4 + Math.random() * 0.8,
+            vx: 1.5 + rng() * 1.4,
+            vy: 0.4 + rng() * 0.8,
             r: 7,
-            color: colors[Math.floor(Math.random() * colors.length)],
+            color: colors[Math.floor(rng() * colors.length)],
             trail: [],
             bounces: 0,
           });
         }
 
-        // Draw golden target portal vortex
         const pRot = now * 0.003;
         ctx.save();
         ctx.beginPath();
@@ -588,7 +659,6 @@ export const GamesPanel: React.FC = () => {
         ctx.fillText(`${eng.portalProgress}/${eng.portalQuota}`, eng.portalX, eng.portalY + 4);
         ctx.restore();
 
-        // Update & draw Void traps
         for (const v of eng.voids) {
           v.phase += 0.025 * dt;
           const vxOff = Math.sin(v.phase) * Math.min(28, eng.level * 5);
@@ -605,9 +675,27 @@ export const GamesPanel: React.FC = () => {
           ctx.restore();
         }
 
-        // Draw user energy barriers
-        for (let b = 0; b < eng.barriers.length; b++) {
-          const bar = eng.barriers[b];
+        // Fixed Daily Challenge obstacle walls
+        for (const wall of eng.staticWalls) {
+          ctx.save();
+          ctx.beginPath();
+          ctx.moveTo(wall.x1, wall.y1);
+          ctx.lineTo(wall.x2, wall.y2);
+          ctx.strokeStyle = 'rgba(251, 146, 60, 0.28)';
+          ctx.lineWidth = 10;
+          ctx.lineCap = 'round';
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.moveTo(wall.x1, wall.y1);
+          ctx.lineTo(wall.x2, wall.y2);
+          ctx.strokeStyle = '#fb923c';
+          ctx.lineWidth = 4;
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // Player energy barriers
+        for (const bar of eng.barriers) {
           ctx.save();
           ctx.beginPath();
           ctx.moveTo(bar.x1, bar.y1);
@@ -625,7 +713,6 @@ export const GamesPanel: React.FC = () => {
           ctx.restore();
         }
 
-        // Preview barrier while dragging
         if (eng.dragStart && eng.dragCurr) {
           ctx.save();
           ctx.setLineDash([6, 4]);
@@ -638,14 +725,13 @@ export const GamesPanel: React.FC = () => {
           ctx.restore();
         }
 
-        // Update & draw Portal Holiks
+        const allWalls = [...eng.staticWalls, ...eng.barriers];
         for (let i = eng.portalHoliks.length - 1; i >= 0; i--) {
           const h = eng.portalHoliks[i];
           h.vy += 0.14 * dt;
           h.x += h.vx * dt;
           h.y += h.vy * dt;
 
-          // Wall side bounce
           if (h.x - h.r < 0) {
             h.x = h.r;
             h.vx = Math.abs(h.vx) * 0.9;
@@ -658,8 +744,7 @@ export const GamesPanel: React.FC = () => {
             h.vy = Math.abs(h.vy) * 0.9;
           }
 
-          // Barrier reflections
-          for (const bar of eng.barriers) {
+          for (const bar of allWalls) {
             const res = bounceParticleOffSegment(
               h.x,
               h.y,
@@ -683,7 +768,6 @@ export const GamesPanel: React.FC = () => {
             }
           }
 
-          // Trail history
           h.trail.push({ x: h.x, y: h.y });
           if (h.trail.length > 7) h.trail.shift();
           for (let t = 0; t < h.trail.length - 1; t++) {
@@ -699,7 +783,6 @@ export const GamesPanel: React.FC = () => {
 
           drawLivingHolik(ctx, h.x, h.y, h.r, h.color, h.vx, h.vy);
 
-          // Check Void traps
           let hitVoid = false;
           for (const v of eng.voids) {
             const vxOff = Math.sin(v.phase) * Math.min(28, eng.level * 5);
@@ -716,7 +799,6 @@ export const GamesPanel: React.FC = () => {
             continue;
           }
 
-          // Check Portal capture
           if (Math.hypot(h.x - eng.portalX, h.y - eng.portalY) < eng.portalR + h.r * 0.6) {
             const bounceBonus = 1 + Math.min(3, h.bounces) * 0.5;
             const gained = Math.round(15 * eng.level * bounceBonus);
@@ -734,13 +816,12 @@ export const GamesPanel: React.FC = () => {
               eng.score += 100 * eng.level;
               pushNotice(width / 2, height * 0.3, `שלב ${eng.level}! +10 שנ׳`, '#34d399');
               spawnSparks(eng.portalX, eng.portalY, '#34d399', 26);
-              setupPortalLevel(eng.level, width, height);
+              setupPortalLevel(eng.level, width, height, mode);
               playTone(880, 0.16, 'triangle', 0.07);
             }
             continue;
           }
 
-          // Fell off bottom
           if (h.y - h.r > height + 10) {
             eng.portalHoliks.splice(i, 1);
           }
@@ -764,7 +845,6 @@ export const GamesPanel: React.FC = () => {
           eng.magnetTimer = Math.max(0, eng.magnetTimer - dtMs / 1000);
         }
 
-        // Draw magnetic basket
         ctx.save();
         if (eng.magnetTimer > 0) {
           ctx.beginPath();
@@ -785,12 +865,11 @@ export const GamesPanel: React.FC = () => {
         ctx.stroke();
         ctx.restore();
 
-        // Spawn falling holiks / hazards
         eng.dropTimer += dtMs;
         const spawnInterval = Math.max(320, 920 - eng.level * 75);
         if (eng.dropTimer >= spawnInterval) {
           eng.dropTimer = 0;
-          const roll = Math.random();
+          const roll = rng();
           const voidChance = Math.min(0.28, 0.12 + eng.level * 0.02);
           const kind: CatcherDrop['kind'] =
             roll < voidChance
@@ -809,14 +888,14 @@ export const GamesPanel: React.FC = () => {
                   ? '#38bdf8'
                   : '#fbbf24';
           eng.drops.push({
-            x: 34 + Math.random() * (width - 68),
+            x: 34 + rng() * (width - 68),
             y: -18,
-            vx: (Math.random() - 0.5) * 1.4,
-            vy: 2.1 + eng.level * 0.38 + Math.random() * 1.1,
+            vx: (rng() - 0.5) * 1.4,
+            vy: 2.1 + eng.level * 0.38 + rng() * 1.1,
             r: kind === 'rainbow' ? 12 : kind === 'void' ? 11 : 9.5,
             kind,
             color,
-            wobblePhase: Math.random() * Math.PI * 2,
+            wobblePhase: rng() * Math.PI * 2,
             trail: [],
           });
         }
@@ -861,7 +940,6 @@ export const GamesPanel: React.FC = () => {
 
           drawLivingHolik(ctx, d.x, d.y, d.r, d.color, d.vx, d.vy, d.kind === 'void');
 
-          // Basket collision
           const caught =
             d.y + d.r >= basketY - 12 &&
             d.y - d.r <= basketY + 14 &&
@@ -928,7 +1006,6 @@ export const GamesPanel: React.FC = () => {
         const ax = eng.slingAnchorX;
         const ay = eng.slingAnchorY;
 
-        // Draw slingshot base fork
         ctx.save();
         ctx.beginPath();
         ctx.moveTo(ax, height - 12);
@@ -945,7 +1022,6 @@ export const GamesPanel: React.FC = () => {
         ctx.stroke();
         ctx.restore();
 
-        // Draw bumper obstacle bar
         const bmp = eng.slingshotBumper;
         ctx.save();
         ctx.beginPath();
@@ -957,14 +1033,12 @@ export const GamesPanel: React.FC = () => {
         ctx.stroke();
         ctx.restore();
 
-        // Ready projectile or aiming band + trajectory preview
         if (!eng.projectile) {
           const pullInfo = computeSlingshotVelocity(ax, ay, eng.slingPullX, eng.slingPullY);
           const drawX = eng.slingPulling ? pullInfo.clampedX : ax;
           const drawY = eng.slingPulling ? pullInfo.clampedY : ay;
 
           if (eng.slingPulling && pullInfo.powerRatio > 0.08) {
-            // Rubber bands
             ctx.save();
             ctx.beginPath();
             ctx.moveTo(ax - 8, ay - 6);
@@ -974,7 +1048,6 @@ export const GamesPanel: React.FC = () => {
             ctx.lineWidth = 3;
             ctx.stroke();
 
-            // Parabolic trajectory dotted preview
             let tx = ax;
             let ty = ay;
             let tvx = pullInfo.vx;
@@ -997,7 +1070,6 @@ export const GamesPanel: React.FC = () => {
           drawLivingHolik(ctx, drawX, drawY, 11, '#fbbf24', pullInfo.vx, pullInfo.vy);
         }
 
-        // Update & draw Targets
         for (const tgt of eng.targets) {
           tgt.phase += tgt.moveSpeed * dt;
           tgt.y = tgt.baseY + Math.sin(tgt.phase) * tgt.moveAmp;
@@ -1033,7 +1105,6 @@ export const GamesPanel: React.FC = () => {
           ctx.restore();
         }
 
-        // Active launched projectile
         if (eng.projectile) {
           const pr = eng.projectile;
           pr.vy += 0.28 * dt;
@@ -1042,7 +1113,6 @@ export const GamesPanel: React.FC = () => {
           pr.x += pr.vx * dt;
           pr.y += pr.vy * dt;
 
-          // Wall bounces
           if (pr.x - pr.r < 0) {
             pr.x = pr.r;
             pr.vx = Math.abs(pr.vx) * 0.85;
@@ -1063,7 +1133,6 @@ export const GamesPanel: React.FC = () => {
             pr.bounces += 1;
           }
 
-          // Bumper bounce
           const bRes = bounceParticleOffSegment(
             pr.x,
             pr.y,
@@ -1085,7 +1154,6 @@ export const GamesPanel: React.FC = () => {
             playTone(390, 0.05, 'sine', 0.04);
           }
 
-          // Target collisions
           for (let ti = eng.targets.length - 1; ti >= 0; ti--) {
             const tgt = eng.targets[ti];
             const dx = pr.x - tgt.x;
@@ -1141,7 +1209,6 @@ export const GamesPanel: React.FC = () => {
           }
           drawLivingHolik(ctx, pr.x, pr.y, pr.r, pr.color, pr.vx, pr.vy);
 
-          // Stage cleared check
           if (eng.targets.length === 0) {
             eng.level += 1;
             eng.shots += 2;
@@ -1149,7 +1216,7 @@ export const GamesPanel: React.FC = () => {
             eng.score += bonus;
             pushNotice(width / 2, height * 0.32, `שלב ${eng.level}! +${bonus} ו־+2 כדורים`, '#34d399');
             spawnSparks(pr.x, pr.y, '#34d399', 26);
-            setupSlingshotStage(eng.level, width, height);
+            setupSlingshotStage(eng.level, width, height, mode);
             playTone(860, 0.16, 'triangle', 0.07);
           } else {
             const speed = Math.hypot(pr.vx, pr.vy);
@@ -1158,7 +1225,7 @@ export const GamesPanel: React.FC = () => {
             } else {
               pr.idleFrames = 0;
             }
-            if (pr.idleFrames > 18 || pr.bounces > 8) {
+            if (pr.idleFrames > 14 || pr.bounces > 8) {
               eng.projectile = null;
               if (eng.shots <= 0) {
                 ctx.restore();
@@ -1170,7 +1237,7 @@ export const GamesPanel: React.FC = () => {
         }
       }
 
-      // ================= SHARED FX (Sparks & Notices) =================
+      // ================= SHARED FX =================
       for (let s = eng.sparks.length - 1; s >= 0; s--) {
         const sp = eng.sparks[s];
         sp.x += sp.vx * dt;
@@ -1242,7 +1309,7 @@ export const GamesPanel: React.FC = () => {
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
     } catch {
-      // Ignore synthetic events without pointer capture support
+      // Ignore synthetic events without pointer capture
     }
     const pos = getPointerCoords(e);
     const eng = engineRef.current;
@@ -1283,7 +1350,8 @@ export const GamesPanel: React.FC = () => {
     if (selectedGame === 'portal' && eng.dragStart && eng.dragCurr) {
       const len = Math.hypot(eng.dragCurr.x - eng.dragStart.x, eng.dragCurr.y - eng.dragStart.y);
       if (len >= 20) {
-        if (eng.barriers.length >= 4) {
+        const maxBarriers = gameModeRef.current === 'daily' ? 3 : 4;
+        if (eng.barriers.length >= maxBarriers) {
           eng.barriers.shift();
         }
         eng.barriers.push({
@@ -1326,13 +1394,17 @@ export const GamesPanel: React.FC = () => {
     }
   };
 
-  const handleShareScore = async (gameId: HolikGameId, score: number) => {
+  const handleShareScore = async (
+    gameId: HolikGameId,
+    score: number,
+    modeOverride: HolikGameMode = gameMode
+  ) => {
     const meta = getGameMeta(gameId);
     const siteUrl =
       typeof window !== 'undefined' && window.location.origin.startsWith('http')
         ? window.location.origin
         : DEFAULT_SITE_URL;
-    const shareText = formatShareScoreText(gameId, score, siteUrl);
+    const shareText = formatShareScoreText(gameId, score, siteUrl, modeOverride, dailyDateKey);
 
     if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
       try {
@@ -1393,23 +1465,46 @@ export const GamesPanel: React.FC = () => {
     playTone(500, 0.05, 'sine', 0.04);
   };
 
+  const handleSelectMode = (nextMode: HolikGameMode) => {
+    if (nextMode === gameMode) return;
+    setGameMode(nextMode);
+    gameModeRef.current = nextMode;
+    phaseRef.current = 'MENU';
+    setPhase('MENU');
+    setLastRunResult(null);
+    setConfirmReset(false);
+    setHud(INITIAL_HUD);
+    playTone(nextMode === 'daily' ? 660 : 520, 0.06, 'triangle', 0.05);
+  };
+
   const handleResetGameLeaderboard = () => {
     if (!confirmReset) {
       setConfirmReset(true);
       return;
     }
-    const next: HolikGamesLeaderboard = {
-      ...leaderboard,
-      [selectedGame]: { bestScore: 0, gamesPlayed: 0, topRuns: [] },
-    };
-    setLeaderboard(next);
-    saveLeaderboard(next);
+    if (gameMode === 'daily') {
+      const nextEntries: HolikGamesLeaderboard = {
+        ...dailyBoard.entries,
+        [selectedGame]: { bestScore: 0, gamesPlayed: 0, topRuns: [] },
+      };
+      const updated = { dateKey: dailyDateKey, entries: nextEntries };
+      setDailyBoard(updated);
+      saveDailyLeaderboard(updated);
+    } else {
+      const next: HolikGamesLeaderboard = {
+        ...leaderboard,
+        [selectedGame]: { bestScore: 0, gamesPlayed: 0, topRuns: [] },
+      };
+      setLeaderboard(next);
+      saveLeaderboard(next);
+    }
     setConfirmReset(false);
     showToast('טבלת השיאים למשחק אופסה');
   };
 
   const activeMeta = getGameMeta(selectedGame);
-  const activeBoard = leaderboard[selectedGame];
+  const currentBoards = gameMode === 'daily' ? activeDailyEntries : leaderboard;
+  const activeBoard = currentBoards[selectedGame];
 
   return (
     <section
@@ -1417,11 +1512,80 @@ export const GamesPanel: React.FC = () => {
       aria-label="משחקי חוליק"
       className="game-screen-enter flex flex-col gap-5"
     >
+      {/* Mode Switcher Bar: Classic vs Daily Challenge */}
+      <div className="glass-panel rounded-2xl p-3.5 sm:px-5 flex flex-wrap items-center justify-between gap-3 border border-slate-800/80">
+        <div
+          role="tablist"
+          aria-label="מצב משחק"
+          className="inline-flex items-center gap-1 p-1 rounded-xl bg-slate-950/85 border border-slate-800"
+        >
+          <button
+            id="mode-classic"
+            type="button"
+            role="tab"
+            aria-selected={gameMode === 'classic'}
+            onClick={() => handleSelectMode('classic')}
+            className={`px-3.5 py-2 rounded-lg text-xs sm:text-sm font-bold transition whitespace-nowrap cursor-pointer ${
+              gameMode === 'classic'
+                ? 'bg-amber-500 text-slate-950 shadow'
+                : 'text-slate-300 hover:text-white hover:bg-slate-800/70'
+            }`}
+          >
+            🎮 מצב חופשי
+          </button>
+          <button
+            id="mode-daily"
+            type="button"
+            role="tab"
+            aria-selected={gameMode === 'daily'}
+            onClick={() => handleSelectMode('daily')}
+            className={`px-3.5 py-2 rounded-lg text-xs sm:text-sm font-bold transition whitespace-nowrap cursor-pointer ${
+              gameMode === 'daily'
+                ? 'bg-gradient-to-l from-amber-400 to-orange-500 text-slate-950 shadow'
+                : 'text-amber-200/90 hover:text-white hover:bg-slate-800/70'
+            }`}
+          >
+            📅 אתגר יומי
+          </button>
+        </div>
+
+        {gameMode === 'daily' ? (
+          <div
+            data-testid="daily-challenge-banner"
+            className="flex flex-wrap items-center gap-2 text-xs text-slate-300"
+          >
+            <span className="font-bold text-amber-300">אתגר יומי פעיל</span>
+            <span aria-hidden="true" className="text-slate-600">
+              ·
+            </span>
+            <span className="font-mono-tech tabular-nums text-sky-300">{dailyDateKey}</span>
+            <span aria-hidden="true" className="text-slate-600">
+              ·
+            </span>
+            <span className="text-slate-300">
+              אותו סדר מכשולים לכל השחקנים בטבלה יומית נפרדת
+            </span>
+            {isDailySharedConnected && (
+              <>
+                <span aria-hidden="true" className="text-slate-600">
+                  ·
+                </span>
+                <span className="text-emerald-300 font-semibold">סנכרון שיאים עולמי פעיל</span>
+              </>
+            )}
+          </div>
+        ) : (
+          <p className="text-xs text-slate-400">
+            בחרו משחק מהרשימה או עברו ל&ldquo;אתגר יומי&rdquo; כדי להתחרות על מפת מכשולים קבועה להיום
+          </p>
+        )}
+      </div>
+
       {/* Top Game Selector Cards */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
         {GAME_CATALOG.map((item) => {
           const isSelected = selectedGame === item.id;
-          const best = leaderboard[item.id].bestScore;
+          const best = currentBoards[item.id].bestScore;
           return (
             <button
               key={item.id}
@@ -1438,7 +1602,8 @@ export const GamesPanel: React.FC = () => {
                     {item.badgeText}
                   </span>
                   <span className="font-mono-tech tabular-nums text-amber-300/90">
-                    שיא: {best.toLocaleString('he-IL')}
+                    {gameMode === 'daily' ? 'שיא יומי: ' : 'שיא: '}
+                    {best.toLocaleString('he-IL')}
                   </span>
                 </div>
                 <h2 className="text-base sm:text-lg font-extrabold text-white">{item.title}</h2>
@@ -1446,7 +1611,7 @@ export const GamesPanel: React.FC = () => {
               </div>
               <div className="flex items-center justify-between text-xs pt-2 border-t border-slate-800/70">
                 <span className="text-slate-400 font-mono-tech tabular-nums">
-                  {leaderboard[item.id].gamesPlayed} משחקים
+                  {currentBoards[item.id].gamesPlayed} {gameMode === 'daily' ? 'שיאים היום' : 'משחקים'}
                 </span>
                 <span className={isSelected ? 'text-amber-300 font-bold' : 'text-slate-300'}>
                   {isSelected ? 'נבחר כעת ◀' : 'בחר משחק'}
@@ -1464,7 +1629,10 @@ export const GamesPanel: React.FC = () => {
           {/* Unobtrusive Top HUD Bar */}
           <div className="glass-panel rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-3 text-xs sm:text-sm">
-              <strong className="text-white font-extrabold">{activeMeta.title}</strong>
+              <strong className="text-white font-extrabold">
+                {activeMeta.title}
+                {gameMode === 'daily' ? ' · יומי' : ''}
+              </strong>
               <span className="text-slate-600" aria-hidden="true">
                 ·
               </span>
@@ -1589,7 +1757,11 @@ export const GamesPanel: React.FC = () => {
               >
                 <div className="w-full max-w-md glass-panel rounded-2xl p-6 text-center space-y-4 border border-amber-500/30">
                   <div className="space-y-1.5">
-                    <p className="text-xs text-amber-300 font-semibold">{activeMeta.badgeText}</p>
+                    <p className="text-xs text-amber-300 font-semibold">
+                      {gameMode === 'daily'
+                        ? `אתגר יומי (${dailyDateKey}) · ${activeMeta.badgeText}`
+                        : activeMeta.badgeText}
+                    </p>
                     <h3 className="text-2xl font-extrabold text-white">{activeMeta.title}</h3>
                     <p className="text-sm text-slate-300 leading-relaxed">
                       {activeMeta.instructions}
@@ -1597,7 +1769,9 @@ export const GamesPanel: React.FC = () => {
                   </div>
 
                   <p className="text-xs text-slate-400 border-y border-slate-800 py-2.5">
-                    {activeMeta.controlsHint}
+                    {gameMode === 'daily'
+                      ? 'מפת מכשולים זהה לכל השחקנים לפי תאריך · התוצאה נשמרת בטבלה היומית'
+                      : activeMeta.controlsHint}
                   </p>
 
                   <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-1">
@@ -1607,11 +1781,12 @@ export const GamesPanel: React.FC = () => {
                       onClick={() => startGame()}
                       className="amber-cta-glow w-full sm:w-auto px-6 py-2.5 rounded-xl bg-gradient-to-l from-amber-400 to-orange-500 text-slate-950 font-extrabold text-sm cursor-pointer whitespace-nowrap"
                     >
-                      התחל משחק 🚀
+                      {gameMode === 'daily' ? 'התחל אתגר יומי 📅' : 'התחל משחק 🚀'}
                     </button>
                     {activeBoard.bestScore > 0 && (
                       <span className="text-xs text-slate-300 font-mono-tech tabular-nums">
-                        שיא אישי: {activeBoard.bestScore.toLocaleString('he-IL')} נק׳
+                        {gameMode === 'daily' ? 'שיא יומי: ' : 'שיא אישי: '}
+                        {activeBoard.bestScore.toLocaleString('he-IL')} נק׳
                       </span>
                     )}
                   </div>
@@ -1629,10 +1804,16 @@ export const GamesPanel: React.FC = () => {
                   <div className="space-y-1">
                     {lastRunResult.isNewRecord ? (
                       <p className="text-sm font-extrabold text-amber-300">
-                        🏆 שיא אישי חדש נשבר!
+                        {lastRunResult.mode === 'daily'
+                          ? '🏆 שיא יומי חדש נקבע!'
+                          : '🏆 שיא אישי חדש נשבר!'}
                       </p>
                     ) : (
-                      <p className="text-xs font-semibold text-slate-400">המשחק הסתיים</p>
+                      <p className="text-xs font-semibold text-slate-400">
+                        {lastRunResult.mode === 'daily'
+                          ? `סיכום אתגר יומי · ${dailyDateKey}`
+                          : 'המשחק הסתיים'}
+                      </p>
                     )}
                     <h3 className="text-2xl font-extrabold text-white">{activeMeta.title}</h3>
                   </div>
@@ -1664,7 +1845,9 @@ export const GamesPanel: React.FC = () => {
                     <button
                       id="btn-share-gameover"
                       type="button"
-                      onClick={() => void handleShareScore(selectedGame, lastRunResult.score)}
+                      onClick={() =>
+                        void handleShareScore(selectedGame, lastRunResult.score, lastRunResult.mode)
+                      }
                       className="px-5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-amber-500/40 text-amber-200 font-bold text-sm transition cursor-pointer whitespace-nowrap"
                     >
                       שתף שיא 🏆
@@ -1676,27 +1859,65 @@ export const GamesPanel: React.FC = () => {
           </div>
         </div>
 
-        {/* Right Side: Leaderboard + Share + Instructions */}
+        {/* Right Side: Separate Classic or Daily Leaderboard */}
         <div className="lg:col-span-4 flex flex-col gap-4">
-          <div className="glass-panel rounded-2xl p-5 flex flex-col gap-4 flex-1">
+          <div
+            data-testid={gameMode === 'daily' ? 'daily-leaderboard-panel' : 'classic-leaderboard-panel'}
+            className="glass-panel rounded-2xl p-5 flex flex-col gap-4 flex-1"
+          >
             <div className="flex items-start justify-between gap-3">
               <div>
-                <h3 className="text-base font-extrabold text-white">טבלת שיאים — {activeMeta.title}</h3>
-                <p className="text-xs text-slate-400 mt-0.5">נשמר אוטומטית בדפדפן שלך</p>
+                <h3 className="text-base font-extrabold text-white">
+                  {gameMode === 'daily'
+                    ? `טבלת אתגר יומי — ${activeMeta.title}`
+                    : `טבלת שיאים — ${activeMeta.title}`}
+                </h3>
+                <p className="text-xs text-slate-400 mt-0.5 font-mono-tech tabular-nums">
+                  {gameMode === 'daily'
+                    ? `תאריך האתגר: ${dailyDateKey}`
+                    : 'נשמר אוטומטית בדפדפן שלך'}
+                </p>
               </div>
               <button
                 id="btn-share-leaderboard"
                 type="button"
-                onClick={() => void handleShareScore(selectedGame, activeBoard.bestScore)}
+                onClick={() => void handleShareScore(selectedGame, activeBoard.bestScore, gameMode)}
                 className="px-3.5 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/45 text-amber-200 text-xs font-bold transition cursor-pointer whitespace-nowrap shrink-0"
               >
                 שתף שיא 🏆
               </button>
             </div>
 
+            {gameMode === 'daily' && (
+              <div className="space-y-1.5">
+                <label htmlFor="daily-player-name" className="block text-xs text-slate-300 font-medium">
+                  שם לתצוגה בטבלת היום
+                </label>
+                <input
+                  id="daily-player-name"
+                  type="text"
+                  maxLength={24}
+                  value={playerName}
+                  onChange={(e) => {
+                    const nextVal = e.target.value;
+                    setPlayerName(nextVal);
+                    try {
+                      window.localStorage.setItem(HOLIK_PLAYER_NAME_KEY, nextVal);
+                    } catch {
+                      // Ignore storage restrictions
+                    }
+                  }}
+                  placeholder="חוקר חוליקים"
+                  className="w-full px-3 py-1.5 rounded-xl bg-slate-900/90 border border-slate-700 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-amber-400"
+                />
+              </div>
+            )}
+
             <div className="grid grid-cols-2 gap-3 border-y border-slate-800/80 py-3">
               <div>
-                <div className="text-xs text-slate-400">שיא אישי</div>
+                <div className="text-xs text-slate-400">
+                  {gameMode === 'daily' ? 'שיא יומי מוביל' : 'שיא אישי'}
+                </div>
                 <div
                   data-testid="leaderboard-best-score"
                   className="text-xl font-extrabold text-amber-300 font-mono-tech tabular-nums"
@@ -1705,7 +1926,9 @@ export const GamesPanel: React.FC = () => {
                 </div>
               </div>
               <div>
-                <div className="text-xs text-slate-400">סיבובים ששוחקו</div>
+                <div className="text-xs text-slate-400">
+                  {gameMode === 'daily' ? 'נסיונות היום' : 'סיבובים ששוחקו'}
+                </div>
                 <div className="text-xl font-extrabold text-slate-100 font-mono-tech tabular-nums">
                   {activeBoard.gamesPlayed.toLocaleString('he-IL')}
                 </div>
@@ -1714,33 +1937,35 @@ export const GamesPanel: React.FC = () => {
 
             {activeBoard.topRuns.length === 0 ? (
               <div className="py-6 text-center text-xs text-slate-400 leading-relaxed">
-                עדיין לא נרשמו שיאים במשחק הזה.
-                <br />
-                לחצו על &ldquo;התחל משחק 🚀&rdquo; כדי לקבוע את השיא הראשון!
+                {gameMode === 'daily'
+                  ? `עדיין לא נרשמו תוצאות לאתגר היומי (${dailyDateKey}). שחקו עכשיו כדי לעלות לראש הטבלה!`
+                  : 'עדיין לא נרשמו שיאים במשחק הזה. לחצו על "התחל משחק 🚀" כדי לקבוע את השיא הראשון!'}
               </div>
             ) : (
-              <ol className="space-y-2" aria-label={`חמשת השיאים המובילים ב${activeMeta.title}`}>
+              <ol
+                className="space-y-2"
+                aria-label={`חמשת השיאים המובילים ב${activeMeta.title}`}
+              >
                 {activeBoard.topRuns.map((run, idx) => (
                   <li
-                    key={`${run.score}-${run.level}-${idx}`}
+                    key={`${run.score}-${run.level}-${run.playerName ?? idx}-${idx}`}
                     className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-900/75 border border-slate-800/80 text-xs"
                   >
-                    <div className="flex items-center gap-2.5">
-                      <span className="font-mono-tech tabular-nums font-bold text-amber-300 w-5">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="font-mono-tech tabular-nums font-bold text-amber-300 w-5 shrink-0">
                         #{idx + 1}
                       </span>
-                      <span className="font-mono-tech tabular-nums font-bold text-white">
+                      {run.playerName && (
+                        <span className="text-slate-200 font-semibold truncate max-w-[100px]">
+                          {run.playerName}
+                        </span>
+                      )}
+                      <span className="font-mono-tech tabular-nums font-bold text-white shrink-0">
                         {run.score.toLocaleString('he-IL')} נק׳
                       </span>
                     </div>
-                    <div className="flex items-center gap-2 text-slate-400 font-mono-tech tabular-nums">
+                    <div className="flex items-center gap-2 text-slate-400 font-mono-tech tabular-nums shrink-0">
                       <span>שלב {run.level}</span>
-                      {run.date && (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span>{run.date}</span>
-                        </>
-                      )}
                     </div>
                   </li>
                 ))}
@@ -1749,7 +1974,7 @@ export const GamesPanel: React.FC = () => {
 
             <div className="mt-auto pt-3 border-t border-slate-800/80 flex items-center justify-between gap-2">
               <p className="text-xs text-slate-400">{activeMeta.controlsHint}</p>
-              {activeBoard.gamesPlayed > 0 && (
+              {activeBoard.gamesPlayed > 0 && !isDailySharedConnected && (
                 <button
                   type="button"
                   onClick={handleResetGameLeaderboard}
