@@ -58,7 +58,7 @@ async function callGeminiWithRetry(apiKey, payload) {
       headers: {
         'Content-Type': 'application/json',
         'x-goog-api-key': apiKey,
-        'User-Agent': 'aistudio-build',
+        'User-Agent': 'hoolickslab-worker',
       },
       body: JSON.stringify(payload),
     });
@@ -75,7 +75,7 @@ async function callGeminiWithRetry(apiKey, payload) {
       err.status = res.status;
       throw err;
     }
-    await new Promise((r) => setTimeout(r, 700 * (attempt + 1)));
+    await new Promise((resolve) => setTimeout(resolve, 700 * (attempt + 1)));
   }
 
   const err = new Error(lastText || `HTTP ${lastStatus}`);
@@ -92,14 +92,14 @@ function extractResponseText(data) {
     .trim();
 }
 
-export async function onRequestPost(context) {
+async function handleGeminiRequest(request, env) {
   try {
-    const apiKey = context.env?.GEMINI_API_KEY;
+    const apiKey = typeof env?.GEMINI_API_KEY === 'string' ? env.GEMINI_API_KEY.trim() : '';
     if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
       return jsonResponse(
         {
           error: 'MISSING_API_KEY',
-          message: 'לא הוגדר מפתח GEMINI_API_KEY בשרת.',
+          message: 'לא הוגדר מפתח GEMINI_API_KEY במשתני הסביבה של Worker.',
         },
         500
       );
@@ -107,7 +107,7 @@ export async function onRequestPost(context) {
 
     let body;
     try {
-      body = await context.request.json();
+      body = await request.json();
     } catch {
       return jsonResponse(
         { error: 'INVALID_JSON', message: 'מבנה הבקשה אינו JSON תקין.' },
@@ -305,3 +305,13 @@ export async function onRequestPost(context) {
     );
   }
 }
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    if (url.pathname === '/api/gemini' && request.method === 'POST') {
+      return handleGeminiRequest(request, env);
+    }
+    return env.ASSETS.fetch(request);
+  },
+};
