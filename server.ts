@@ -304,6 +304,33 @@ async function handleBattleDirector(req: express.Request, res: express.Response)
   }
 }
 
+const SITEMAP_XML = `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url>
+    <loc>https://hoolickslab.comploo-sh.workers.dev/</loc>
+    <lastmod>2026-12-11</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>1.0</priority>
+  </url>
+</urlset>
+`;
+
+const ROBOTS_TXT = `User-agent: *
+Allow: /
+
+Sitemap: https://hoolickslab.comploo-sh.workers.dev/sitemap.xml
+`;
+
+app.get('/sitemap.xml', (_req, res) => {
+  res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+  res.send(SITEMAP_XML);
+});
+
+app.get('/robots.txt', (_req, res) => {
+  res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+  res.send(ROBOTS_TXT);
+});
+
 app.post('/api/ai/chat', handleAiChat);
 app.post('/api/history/battle-director', handleBattleDirector);
 app.post('/api/gemini', async (req, res) => {
