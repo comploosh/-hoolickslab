@@ -49,24 +49,41 @@ export const MicroscopePanel: React.FC<MicroscopePanelProps> = ({
     if (!ctx) return;
 
     let animId = 0;
+    let stageW = 0;
+    let stageH = 0;
+
+    const updateSize = () => {
+      const parent = canvas.parentElement;
+      if (!parent) return;
+      const rect = parent.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) return;
+      stageW = Math.floor(rect.width);
+      stageH = Math.floor(rect.height);
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const targetW = Math.round(stageW * dpr);
+      const targetH = Math.round(stageH * dpr);
+      if (canvas.width !== targetW || canvas.height !== targetH) {
+        canvas.width = targetW;
+        canvas.height = targetH;
+      }
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    };
+
+    updateSize();
+    const ro =
+      typeof ResizeObserver !== 'undefined' && canvas.parentElement
+        ? new ResizeObserver(updateSize)
+        : null;
+    if (ro && canvas.parentElement) {
+      ro.observe(canvas.parentElement);
+    }
+    window.addEventListener('resize', updateSize);
 
     const render = () => {
-      const parent = canvas.parentElement;
-      if (parent) {
-        const rect = parent.getBoundingClientRect();
-        if (rect.width > 0 && rect.height > 0) {
-          const w = Math.floor(rect.width);
-          const h = Math.floor(rect.height);
-          const dpr = Math.min(window.devicePixelRatio || 1, 2);
-          const targetW = w * dpr;
-          const targetH = h * dpr;
-          if (canvas.width !== targetW || canvas.height !== targetH) {
-            canvas.width = targetW;
-            canvas.height = targetH;
-          }
-          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-
-          ctx.clearRect(0, 0, w, h);
+      if (stageW > 0 && stageH > 0) {
+        const w = stageW;
+        const h = stageH;
+        ctx.clearRect(0, 0, w, h);
 
           // Scientific optical stage rings & degree ticks
           const cx = w / 2;
@@ -126,6 +143,8 @@ export const MicroscopePanel: React.FC<MicroscopePanelProps> = ({
             const magR = baseMacroR + (maxAllowedR - baseMacroR) * Math.pow(zoomNorm, 0.78);
             const t = performance.now() * 0.002;
 
+            const safeHex = /^#[0-9a-fA-F]{6}$/.test(p.color) ? p.color : '#fbbf24';
+
             // --- STAGE 1: Macro Aura & Base Body ---
             const grad = ctx.createRadialGradient(
               cx - magR * 0.22,
@@ -135,8 +154,8 @@ export const MicroscopePanel: React.FC<MicroscopePanelProps> = ({
               cy,
               magR * 1.44
             );
-            grad.addColorStop(0, p.color);
-            grad.addColorStop(0.65, p.color + '77');
+            grad.addColorStop(0, safeHex);
+            grad.addColorStop(0.65, `${safeHex}77`);
             grad.addColorStop(1, 'transparent');
             ctx.fillStyle = grad;
             ctx.beginPath();
@@ -584,14 +603,17 @@ export const MicroscopePanel: React.FC<MicroscopePanelProps> = ({
               coordsRef.current.textContent = `(${Math.round(p.x)}, ${Math.round(p.y)})`;
             }
           }
-        }
       }
 
       animId = requestAnimationFrame(render);
     };
 
     animId = requestAnimationFrame(render);
-    return () => cancelAnimationFrame(animId);
+    return () => {
+      cancelAnimationFrame(animId);
+      ro?.disconnect();
+      window.removeEventListener('resize', updateSize);
+    };
   }, [particlesRef, selectedHolikId, zoom, creaturesMode, speciesInfo.accentColor]);
 
   const list = particleSnapshot.slice(0, 60);

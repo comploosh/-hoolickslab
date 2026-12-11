@@ -200,14 +200,14 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
   onSubmitDailyRun,
   isDailySharedConnected = false,
 }) => {
-  const dailyDateKey = useMemo(() => getDailyChallengeDateKey(), []);
+  const [dailyDateKey, setDailyDateKey] = useState<string>(() => getDailyChallengeDateKey());
   const [selectedGame, setSelectedGame] = useState<HolikGameId>('portal');
   const [gameMode, setGameMode] = useState<HolikGameMode>('classic');
   const [phase, setPhase] = useState<GamePhase>('MENU');
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
   const [leaderboard, setLeaderboard] = useState<HolikGamesLeaderboard>(() => loadLeaderboard());
   const [dailyBoard, setDailyBoard] = useState<DailyLeaderboardState>(() =>
-    loadDailyLeaderboard(dailyDateKey)
+    loadDailyLeaderboard(getDailyChallengeDateKey())
   );
   const [playerName, setPlayerName] = useState<string>(() => {
     try {
@@ -300,6 +300,28 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
       }
     };
   }, []);
+
+  const syncDailyDateKey = useCallback(() => {
+    const latestKey = getDailyChallengeDateKey();
+    if (latestKey !== dailyDateKey) {
+      setDailyDateKey(latestKey);
+      setDailyBoard(loadDailyLeaderboard(latestKey));
+    }
+    return latestKey;
+  }, [dailyDateKey]);
+
+  useEffect(() => {
+    const onFocusOrVisible = () => {
+      if (document.visibilityState === 'hidden') return;
+      syncDailyDateKey();
+    };
+    window.addEventListener('focus', onFocusOrVisible);
+    document.addEventListener('visibilitychange', onFocusOrVisible);
+    return () => {
+      window.removeEventListener('focus', onFocusOrVisible);
+      document.removeEventListener('visibilitychange', onFocusOrVisible);
+    };
+  }, [syncDailyDateKey]);
 
   const showToast = useCallback((message: string) => {
     setToastMsg(message);
@@ -436,6 +458,7 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
 
   const startGame = useCallback(
     (overrideGame?: HolikGameId) => {
+      const activeDateKey = syncDailyDateKey();
       const gameId = overrideGame ?? selectedGame;
       const mode = gameModeRef.current;
       if (overrideGame) {
@@ -458,15 +481,19 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
       eng.portalHoliks = [];
       eng.barriers = [];
       eng.staticWalls = [];
+      eng.voids = [];
       eng.dragStart = null;
       eng.dragCurr = null;
+      eng.slingPulling = false;
+      eng.projectile = null;
+      eng.keysDown = { left: false, right: false };
       eng.drops = [];
       eng.dropTimer = gameId === 'catcher' ? 780 : 0;
       eng.basketX = width / 2;
       eng.basketTargetX = width / 2;
       eng.dailyRng =
         mode === 'daily'
-          ? createSeededRng(`${dailyDateKey}:${gameId}:stream`)
+          ? createSeededRng(`${activeDateKey}:${gameId}:stream`)
           : Math.random;
 
       if (gameId === 'portal') {
@@ -518,8 +545,8 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
       const w = Math.max(300, Math.floor(rect.width));
       const h = Math.max(360, Math.floor(rect.height));
       stageSizeRef.current = { width: w, height: h };
-      canvas.width = w * dpr;
-      canvas.height = h * dpr;
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(h * dpr);
       const ctx = canvas.getContext('2d');
       if (ctx) {
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -542,29 +569,49 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
     };
   }, []);
 
-  // Keyboard bindings for Catcher
+  // Keyboard bindings for Catcher (scoped cleanly to PLAYING state & non-input focus)
   useEffect(() => {
+    const clearTransientControls = () => {
+      engineRef.current.keysDown.left = false;
+      engineRef.current.keysDown.right = false;
+      engineRef.current.dragStart = null;
+      engineRef.current.dragCurr = null;
+      engineRef.current.slingPulling = false;
+    };
+
+    if (phase !== 'PLAYING') {
+      clearTransientControls();
+    }
+
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') {
+      if (phaseRef.current !== 'PLAYING' || e.ctrlKey || e.metaKey || e.altKey) return;
+      const tag = document.activeElement?.tagName ?? '';
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A' || e.code === 'KeyA') {
+        if (selectedGameRef.current === 'catcher') e.preventDefault();
         engineRef.current.keysDown.left = true;
-      } else if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') {
+      } else if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D' || e.code === 'KeyD') {
+        if (selectedGameRef.current === 'catcher') e.preventDefault();
         engineRef.current.keysDown.right = true;
       }
     };
     const onKeyUp = (e: KeyboardEvent) => {
-      if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') {
+      if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A' || e.code === 'KeyA') {
         engineRef.current.keysDown.left = false;
-      } else if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') {
+      } else if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D' || e.code === 'KeyD') {
         engineRef.current.keysDown.right = false;
       }
     };
+
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', clearTransientControls);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', clearTransientControls);
     };
-  }, []);
+  }, [phase]);
 
   // Main isolated 60 FPS game loop (runs ONLY while phase === 'PLAYING')
   useEffect(() => {
@@ -1394,6 +1441,15 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
     }
   };
 
+  const handleCanvasPointerCancel = () => {
+    const eng = engineRef.current;
+    eng.dragStart = null;
+    eng.dragCurr = null;
+    eng.slingPulling = false;
+    eng.slingPullX = eng.slingAnchorX;
+    eng.slingPullY = eng.slingAnchorY;
+  };
+
   const handleShareScore = async (
     gameId: HolikGameId,
     score: number,
@@ -1466,6 +1522,9 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
   };
 
   const handleSelectMode = (nextMode: HolikGameMode) => {
+    if (nextMode === 'daily') {
+      syncDailyDateKey();
+    }
     if (nextMode === gameMode) return;
     setGameMode(nextMode);
     gameModeRef.current = nextMode;
@@ -1743,7 +1802,7 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
               onPointerDown={handleCanvasPointerDown}
               onPointerMove={handleCanvasPointerMove}
               onPointerUp={handleCanvasPointerUp}
-              onPointerCancel={handleCanvasPointerUp}
+              onPointerCancel={handleCanvasPointerCancel}
               className={`w-full h-full block touch-none ${
                 phase === 'PLAYING' ? 'cursor-crosshair' : 'cursor-default'
               }`}

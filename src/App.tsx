@@ -615,7 +615,10 @@ export default function App() {
               palette={palette}
               onChangePalette={handleChangePalette}
               gravity={gravity}
-              onChangeGravity={setGravity}
+              onChangeGravity={(nextG) => {
+                setGravity(nextG);
+                stateRef.current.gravity = nextG;
+              }}
               size={size}
               onChangeSize={handleChangeSize}
               bounce={bounce}
@@ -624,13 +627,18 @@ export default function App() {
               onChangeTrailLevel={setTrailLevel}
               creaturesMode={creaturesMode}
               onToggleCreatures={() => {
-                setCreaturesMode((prev) => !prev);
+                setCreaturesMode((prev) => {
+                  const next = !prev;
+                  stateRef.current.creaturesMode = next;
+                  return next;
+                });
                 playTone(500, 0.06, 'sine', 0.05);
               }}
               onRain={() => handleRain(45)}
               onToggleZeroG={() => {
                 const nextG = Math.abs(gravity) < 0.001 ? 0.12 : 0;
                 setGravity(nextG);
+                stateRef.current.gravity = nextG;
                 playTone(nextG === 0 ? 740 : 380, 0.1, 'triangle', 0.06);
               }}
             />

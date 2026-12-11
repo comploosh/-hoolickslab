@@ -120,12 +120,19 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
       const w = Math.max(280, Math.floor(rect.width));
       const h = Math.max(320, Math.floor(rect.height));
       stageSizeRef.current = { width: w, height: h };
-      canvas.width = w * dpr;
-      canvas.height = h * dpr;
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(h * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     };
 
     resizeCanvas();
+    const ro =
+      typeof ResizeObserver !== 'undefined' && canvas.parentElement
+        ? new ResizeObserver(resizeCanvas)
+        : null;
+    if (ro && canvas.parentElement) {
+      ro.observe(canvas.parentElement);
+    }
     window.addEventListener('resize', resizeCanvas);
 
     let animId = 0;
@@ -134,7 +141,7 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
     let fpsTimer = 0;
 
     const drawFrame = (now: number) => {
-      const dt = now - lastTime;
+      const dt = Math.min(100, Math.max(0, now - lastTime));
       lastTime = now;
       frameCounter++;
       fpsTimer += dt;
@@ -188,6 +195,11 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
               }
             }
           }
+
+          if (!Number.isFinite(p.vx)) p.vx = 0;
+          if (!Number.isFinite(p.vy)) p.vy = 0;
+          if (!Number.isFinite(p.x)) p.x = width / 2;
+          if (!Number.isFinite(p.y)) p.y = height / 2;
 
           p.vy += latest.gravity;
           p.vx *= 0.992;
@@ -403,6 +415,7 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
 
     return () => {
       cancelAnimationFrame(animId);
+      ro?.disconnect();
       window.removeEventListener('resize', resizeCanvas);
     };
   }, [visible, particlesRef, stageSizeRef, energyPulseUntilRef]);
@@ -424,8 +437,8 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
     const w = Math.max(280, Math.floor(rect.width));
     const h = Math.max(320, Math.floor(rect.height));
     stageSizeRef.current = { width: w, height: h };
-    canvas.width = w * dpr;
-    canvas.height = h * dpr;
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   }, [visible, stageSizeRef]);
 

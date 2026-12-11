@@ -391,4 +391,27 @@ test('Daily Challenge layouts and PRNG produce identical obstacle layouts for th
   assert.match(dailyTxt, /אתגר יומי 2026-12-10/);
 });
 
+test('bounceParticleOffSegment handles exact-center contact and loadDailyLeaderboard resets on stale date', () => {
+  // Exact-center contact (dist == 0) must still reflect instead of tunneling
+  const exactHit = bounceParticleOffSegment(100, 200, 0, 6, 7, 50, 200, 150, 200, 1);
+  assert.equal(exactHit.hit, true);
+  assert.ok(exactHit.vy < 0);
+  assert.ok(Math.abs(exactHit.y - 200) >= 10);
+
+  // Stale date entry in storage should reset cleanly for the new day
+  const staleStorage = {
+    getItem: () =>
+      JSON.stringify({
+        dateKey: '2026-12-09',
+        entries: {
+          portal: { bestScore: 999, gamesPlayed: 4, topRuns: [{ score: 999, level: 3, date: '2026-12-09' }] },
+        },
+      }),
+  };
+  const rolledOver = loadDailyLeaderboard('2026-12-11', staleStorage);
+  assert.equal(rolledOver.dateKey, '2026-12-11');
+  assert.equal(rolledOver.entries.portal.bestScore, 0);
+  assert.equal(rolledOver.entries.portal.topRuns.length, 0);
+});
+
 

@@ -145,15 +145,39 @@ export const ClickodePanel: React.FC<ClickodePanelProps> = ({
     try {
       const encoded = encodeBase64Utf8(payload);
       const shareUrl = `${window.location.origin}${window.location.pathname}?script=${encodeURIComponent(encoded)}`;
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(shareUrl);
+      let copied = false;
+      try {
+        if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(shareUrl);
+          copied = true;
+        }
+      } catch {
+        copied = false;
+      }
+
+      if (!copied && typeof document !== 'undefined') {
+        try {
+          const ta = document.createElement('textarea');
+          ta.value = shareUrl;
+          ta.setAttribute('readonly', 'true');
+          ta.className = 'fixed -top-[9999px] left-0 opacity-0 pointer-events-none';
+          document.body.appendChild(ta);
+          ta.select();
+          copied = document.execCommand('copy');
+          document.body.removeChild(ta);
+        } catch {
+          copied = false;
+        }
+      }
+
+      if (copied) {
         showTempMessage('קישור השיתוף הועתק ללוח!');
       } else {
-        showTempMessage('קישור נוצר (העתקה ידנית לא נתמכת בדפדפן זה).');
+        showTempMessage('לא ניתן היה להעתיק אוטומטית בדפדפן זה.');
       }
       playTone(720, 0.08, 'sine', 0.05);
     } catch {
-      showTempMessage('שגיאה בהעתקת קישור השיתוף.');
+      showTempMessage('שגיאה ביצירת קישור השיתוף.');
     }
   };
 

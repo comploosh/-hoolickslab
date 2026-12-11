@@ -355,12 +355,25 @@ app.post('/api/gemini', async (req, res) => {
       }
       const response = await ai.models.generateContent({
         model: 'gemini-4-hydrogen',
-        contents: body.contents,
+        contents: body.contents.slice(-20),
       });
       res.json({ text: response.text ?? '' });
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
-      res.status(500).json({ error: 'GEMINI_ERROR', message: msg });
+      const status = msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED')
+        ? 429
+        : msg.includes('403') || msg.includes('PERMISSION_DENIED') || msg.includes('API_KEY_INVALID')
+          ? 403
+          : 500;
+      res.status(status).json({
+        error: status === 429 ? 'QUOTA_EXCEEDED' : status === 403 ? 'PERMISSION_DENIED' : 'GEMINI_ERROR',
+        message:
+          status === 429
+            ? 'מכסת הבקשות למודל הגיעה לגבול זמני. נסה שוב בעוד מספר שניות.'
+            : status === 403
+              ? 'בעיית הרשאה במפתח ה-API בשרת.'
+              : 'שגיאה בתקשורת עם Gemini API.',
+      });
     }
     return;
   }

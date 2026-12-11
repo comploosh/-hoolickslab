@@ -23,6 +23,7 @@ export const HistoryPanel: React.FC = () => {
   const [videoMap, setVideoMap] = useState<Record<string, VideoGenerationState>>({});
   const battleCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const createdUrlsRef = useRef<Set<string>>(new Set());
+  const eraReqSeqRef = useRef<Record<string, number>>({});
   const isMountedRef = useRef(true);
 
   const era: HistoryBattleEra =
@@ -131,6 +132,10 @@ export const HistoryPanel: React.FC = () => {
       return;
     }
 
+    const reqSeq = (eraReqSeqRef.current[targetEraId] || 0) + 1;
+    eraReqSeqRef.current[targetEraId] = reqSeq;
+    const isStale = () => !isMountedRef.current || eraReqSeqRef.current[targetEraId] !== reqSeq;
+
     const oldUrl = videoMap[targetEraId]?.videoUrl;
     revokeUrlSafely(oldUrl);
 
@@ -159,7 +164,7 @@ export const HistoryPanel: React.FC = () => {
         }),
       });
       const data = await res.json().catch(() => null);
-      if (!isMountedRef.current) return;
+      if (isStale()) return;
 
       if (!res.ok) {
         setVideoMap((prev) => ({
@@ -202,7 +207,7 @@ export const HistoryPanel: React.FC = () => {
       }));
 
       const blob = await synthesizeBattleVideo(choreography, aspectRatio, (pct) => {
-        if (!isMountedRef.current) return;
+        if (isStale()) return;
         setVideoMap((prev) => {
           const cur = prev[targetEraId];
           if (!cur || !cur.loading) return prev;
@@ -216,7 +221,7 @@ export const HistoryPanel: React.FC = () => {
         });
       });
 
-      if (!isMountedRef.current) return;
+      if (isStale()) return;
 
       let nextVideoUrl: string | null = null;
       if (blob) {
@@ -235,7 +240,7 @@ export const HistoryPanel: React.FC = () => {
         },
       }));
     } catch {
-      if (!isMountedRef.current) return;
+      if (isStale()) return;
       setVideoMap((prev) => ({
         ...prev,
         [targetEraId]: {

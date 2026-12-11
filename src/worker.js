@@ -53,15 +53,34 @@ async function callGeminiWithRetry(apiKey, payload) {
   let lastText = '';
 
   for (let attempt = 0; attempt < 3; attempt++) {
-    const res = await fetch(GEMINI_ENDPOINT, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': apiKey,
-        'User-Agent': 'hoolickslab-worker',
-      },
-      body: JSON.stringify(payload),
-    });
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 25000);
+    let res;
+    try {
+      res = await fetch(GEMINI_ENDPOINT, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey,
+          'User-Agent': 'hoolickslab-worker',
+        },
+        body: JSON.stringify(payload),
+        signal: controller.signal,
+      });
+    } catch (fetchErr) {
+      clearTimeout(timeoutId);
+      const isAbort = fetchErr instanceof Error && fetchErr.name === 'AbortError';
+      if (isAbort) {
+        const err = new Error('UPSTREAM_TIMEOUT');
+        err.status = 504;
+        if (attempt === 2) throw err;
+        await new Promise((resolve) => setTimeout(resolve, 700 * (attempt + 1)));
+        continue;
+      }
+      throw fetchErr;
+    } finally {
+      clearTimeout(timeoutId);
+    }
 
     if (res.ok) {
       return await res.json();
@@ -263,7 +282,7 @@ async function handleGeminiRequest(request, env) {
     }
 
     const geminiData = await callGeminiWithRetry(apiKey, {
-      contents: body.contents,
+      contents: body.contents.slice(-20),
       ...(body.systemInstruction ? { systemInstruction: body.systemInstruction } : {}),
       ...(body.generationConfig ? { generationConfig: body.generationConfig } : {}),
     });
@@ -276,30 +295,36 @@ async function handleGeminiRequest(request, env) {
     const msg = err instanceof Error ? err.message : String(err);
     const rawStatus = Number(err?.status) || 500;
     const status =
-      rawStatus === 429 || msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED')
-        ? 429
-        : rawStatus === 403 ||
-            rawStatus === 401 ||
-            msg.includes('403') ||
-            msg.includes('PERMISSION_DENIED') ||
-            msg.includes('API_KEY_INVALID')
-          ? 403
-          : 500;
+      rawStatus === 504 || msg === 'UPSTREAM_TIMEOUT'
+        ? 504
+        : rawStatus === 429 || msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED')
+          ? 429
+          : rawStatus === 403 ||
+              rawStatus === 401 ||
+              msg.includes('403') ||
+              msg.includes('PERMISSION_DENIED') ||
+              msg.includes('API_KEY_INVALID')
+            ? 403
+            : 500;
 
     return jsonResponse(
       {
         error:
-          status === 429
-            ? 'QUOTA_EXCEEDED'
-            : status === 403
-              ? 'PERMISSION_DENIED'
-              : 'GEMINI_ERROR',
+          status === 504
+            ? 'UPSTREAM_TIMEOUT'
+            : status === 429
+              ? 'QUOTA_EXCEEDED'
+              : status === 403
+                ? 'PERMISSION_DENIED'
+                : 'GEMINI_ERROR',
         message:
-          status === 429
-            ? 'מכסת הבקשות למודל הגיעה לגבול זמני. נסה שוב בעוד מספר שניות.'
-            : status === 403
-              ? 'בעיית הרשאה במפתח ה-API בשרת.'
-              : 'שגיאה בתקשורת עם Gemini API.',
+          status === 504
+            ? 'הבקשה ל-Gemini ארכה זמן רב מדי. נסה שוב.'
+            : status === 429
+              ? 'מכסת הבקשות למודל הגיעה לגבול זמני. נסה שוב בעוד מספר שניות.'
+              : status === 403
+                ? 'בעיית הרשאה במפתח ה-API בשרת.'
+                : 'שגיאה בתקשורת עם Gemini API.',
       },
       status
     );

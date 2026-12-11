@@ -97,6 +97,15 @@ export const ArticlesPanel: React.FC<ArticlesPanelProps> = ({
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const authSessionSeqRef = useRef(0);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      authSessionSeqRef.current += 1;
+    };
+  }, []);
 
   const isOwner = Boolean(user && isAuthorizedOwnerEmail(user.email));
 
@@ -229,7 +238,9 @@ export const ArticlesPanel: React.FC<ArticlesPanelProps> = ({
           : 'ההתחברות ל-Google נכשלה.'
       );
     } finally {
-      setIsLoggingIn(false);
+      if (isMountedRef.current) {
+        setIsLoggingIn(false);
+      }
     }
   };
 
@@ -251,7 +262,9 @@ export const ArticlesPanel: React.FC<ArticlesPanelProps> = ({
       setErrorMessage(`רק חשבון הבעלים (${AUTHORIZED_OWNER_EMAIL}) מורשה ליצור מסמכי מאמרים.`);
       return;
     }
+    const seq = authSessionSeqRef.current;
     const token = await getAccessToken();
+    if (!isMountedRef.current || seq !== authSessionSeqRef.current) return;
     if (!token) {
       handleAuthFailure('נדרשת התחברות ל-Google כדי ליצור מסמך.');
       return;
@@ -275,6 +288,7 @@ export const ArticlesPanel: React.FC<ArticlesPanelProps> = ({
         : [];
 
       const created = await createHolikArticlesDoc(token, newDocTitle, starters, user?.email);
+      if (!isMountedRef.current || seq !== authSessionSeqRef.current) return;
       if (typeof window !== 'undefined') {
         window.localStorage.setItem(SAVED_DOC_ID_KEY, created.documentId);
       }
@@ -282,20 +296,26 @@ export const ArticlesPanel: React.FC<ArticlesPanelProps> = ({
       setShowDocPicker(false);
       setStatusMessage(`המסמך "${created.title}" נוצר בהצלחה ב-Google Docs!`);
       const docs = await listUserGoogleDocs(token);
+      if (!isMountedRef.current || seq !== authSessionSeqRef.current) return;
       setDriveDocs(docs);
     } catch (err) {
+      if (!isMountedRef.current || seq !== authSessionSeqRef.current) return;
       if (err instanceof WorkspaceAuthError) {
         handleAuthFailure(err.message);
       } else {
         setErrorMessage(err instanceof Error ? err.message : 'יצירת המסמך נכשלה.');
       }
     } finally {
-      setIsBusy(false);
+      if (isMountedRef.current && seq === authSessionSeqRef.current) {
+        setIsBusy(false);
+      }
     }
   };
 
   const handleSelectExistingDoc = async (docId: string) => {
+    const seq = authSessionSeqRef.current;
     const token = await getAccessToken();
+    if (!isMountedRef.current || seq !== authSessionSeqRef.current) return;
     if (!token) {
       handleAuthFailure('נדרשת התחברות ל-Google כדי לפתוח מסמך.');
       return;
@@ -306,6 +326,7 @@ export const ArticlesPanel: React.FC<ArticlesPanelProps> = ({
     setStatusMessage(null);
     try {
       const loaded = await fetchHolikArticlesDoc(token, docId);
+      if (!isMountedRef.current || seq !== authSessionSeqRef.current) return;
       if (typeof window !== 'undefined') {
         window.localStorage.setItem(SAVED_DOC_ID_KEY, loaded.documentId);
       }
@@ -313,13 +334,16 @@ export const ArticlesPanel: React.FC<ArticlesPanelProps> = ({
       setShowDocPicker(false);
       setStatusMessage(`חוברת אל המסמך "${loaded.title}" (${loaded.articles.length} מאמרים).`);
     } catch (err) {
+      if (!isMountedRef.current || seq !== authSessionSeqRef.current) return;
       if (err instanceof WorkspaceAuthError) {
         handleAuthFailure(err.message);
       } else {
         setErrorMessage(err instanceof Error ? err.message : 'טעינת המסמך נכשלה.');
       }
     } finally {
-      setIsBusy(false);
+      if (isMountedRef.current && seq === authSessionSeqRef.current) {
+        setIsBusy(false);
+      }
     }
   };
 
@@ -353,7 +377,9 @@ export const ArticlesPanel: React.FC<ArticlesPanelProps> = ({
       setErrorMessage(`רק חשבון הבעלים (${AUTHORIZED_OWNER_EMAIL}) מורשה להוסיף מאמרים.`);
       return;
     }
+    const seq = authSessionSeqRef.current;
     const token = await getAccessToken();
+    if (!isMountedRef.current || seq !== authSessionSeqRef.current) return;
     if (!token) {
       setPendingConfirmArticle(null);
       handleAuthFailure('פג תוקף ההתחברות ל-Google. יש להתחבר מחדש.');
@@ -373,6 +399,7 @@ export const ArticlesPanel: React.FC<ArticlesPanelProps> = ({
         articleToAdd,
         user?.email
       );
+      if (!isMountedRef.current || seq !== authSessionSeqRef.current) return;
       setLoadedDoc(updatedDoc);
       setFormState({ ...EMPTY_ARTICLE_FORM, year: String(new Date().getFullYear()) });
       setStatusMessage(`המאמר "${articleToAdd.title}" נוסף בהצלחה לקובץ ה-Google Docs שלך!`);
@@ -380,13 +407,16 @@ export const ArticlesPanel: React.FC<ArticlesPanelProps> = ({
         setSelectedArticleId(updatedDoc.articles[updatedDoc.articles.length - 1].id);
       }
     } catch (err) {
+      if (!isMountedRef.current || seq !== authSessionSeqRef.current) return;
       if (err instanceof WorkspaceAuthError) {
         handleAuthFailure(err.message);
       } else {
         setErrorMessage(err instanceof Error ? err.message : 'הוספת המאמר ל-Google Docs נכשלה.');
       }
     } finally {
-      setIsBusy(false);
+      if (isMountedRef.current && seq === authSessionSeqRef.current) {
+        setIsBusy(false);
+      }
     }
   };
 

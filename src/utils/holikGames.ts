@@ -458,15 +458,27 @@ export function bounceParticleOffSegment(
   const distSq = dx * dx + dy * dy;
   const minDist = r + 3.5;
 
-  if (distSq > minDist * minDist || distSq < 0.0001) {
+  if (distSq > minDist * minDist) {
     return { hit: false, x, y, vx, vy };
   }
 
-  const dist = Math.sqrt(distSq);
-  const nx = dx / dist;
-  const ny = dy / dist;
-  const dot = vx * nx + vy * ny;
+  let nx: number;
+  let ny: number;
+  if (distSq < 0.0001) {
+    const segLen = Math.sqrt(segLenSq);
+    nx = -segY / segLen;
+    ny = segX / segLen;
+    if (vx * nx + vy * ny > 0) {
+      nx = -nx;
+      ny = -ny;
+    }
+  } else {
+    const dist = Math.sqrt(distSq);
+    nx = dx / dist;
+    ny = dy / dist;
+  }
 
+  const dot = vx * nx + vy * ny;
   const pushedX = closestX + nx * minDist;
   const pushedY = closestY + ny * minDist;
 
