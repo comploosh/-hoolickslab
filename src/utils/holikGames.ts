@@ -33,7 +33,7 @@ export interface GameCatalogItem {
 export const HOLIK_GAMES_STORAGE_KEY = 'holik_games_leaderboard_v1';
 export const HOLIK_DAILY_STORAGE_KEY = 'holik_games_daily_v1';
 export const HOLIK_PLAYER_NAME_KEY = 'holik_player_name_v1';
-export const DEFAULT_SITE_URL = 'https://workers.dev';
+export const DEFAULT_SITE_URL = 'https://hoolickslab.comploo-sh.workers.dev/';
 
 export const GAME_CATALOG: GameCatalogItem[] = [
   {

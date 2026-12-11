@@ -343,10 +343,10 @@ test('holikGames leaderboard tracks personal bests, sorts top 5, and sanitizes c
 });
 
 test('formatShareScoreText and physics helpers compute share copy, barrier reflection, and clamped launch accurately', () => {
-  const txt = formatShareScoreText('portal', 1450, 'https://workers.dev');
+  const txt = formatShareScoreText('portal', 1450, 'https://hoolickslab.comploo-sh.workers.dev/');
   assert.match(txt, /שער החוליקים/);
   assert.match(txt, /1,450/);
-  assert.match(txt, /https:\/\/workers\.dev/);
+  assert.match(txt, /https:\/\/hoolickslab\.comploo-sh\.workers\.dev\//);
 
   // Particle moving straight down hits horizontal barrier
   const hit = bounceParticleOffSegment(100, 196, 0, 5, 7, 50, 200, 150, 200, 1);
@@ -387,7 +387,7 @@ test('Daily Challenge layouts and PRNG produce identical obstacle layouts for th
   assert.equal(dailyEmpty.dateKey, dateA);
   assert.equal(dailyEmpty.entries.portal.bestScore, 0);
 
-  const dailyTxt = formatShareScoreText('portal', 880, 'https://workers.dev', 'daily', dateA);
+  const dailyTxt = formatShareScoreText('portal', 880, 'https://hoolickslab.comploo-sh.workers.dev/', 'daily', dateA);
   assert.match(dailyTxt, /אתגר יומי 2026-12-10/);
 });
 

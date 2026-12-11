@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://workers.dev
+Sitemap: https://hoolickslab.comploo-sh.workers.dev/sitemap.xml
