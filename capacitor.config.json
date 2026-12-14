@@ -1,0 +1,10 @@
+{
+  "appId": "com.hoolickslab.app",
+  "appName": "מעבדת החוליקים",
+  "webDir": "dist",
+  "bundledWebRuntime": false,
+  "server": {
+    "url": "https://hoolickslab.comploo-sh.workers.dev",
+    "cleartext": true
+  }
+}
