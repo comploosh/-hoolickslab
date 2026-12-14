@@ -27,13 +27,13 @@ jobs:
           java-version: '17'
 
       - name: Install dependencies
-        run: npm install
+        run: npm install --legacy-peer-deps
 
       - name: Build web app
         run: npm run build
 
       - name: Install Capacitor (Node 20 & Java 17 compatible)
-        run: npm install @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
+        run: npm install --legacy-peer-deps @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
 
       - name: Add and sync Android project
         run: |
