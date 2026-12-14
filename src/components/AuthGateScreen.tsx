@@ -4,7 +4,7 @@ import type { SiteUser } from '../types/holik';
 import { HolikAvatar } from './HolikAvatar';
 
 interface AuthGateScreenProps {
-  onAuthenticated: (user: SiteUser, userToken: string) => void;
+  onAuthenticated: (user: SiteUser, userToken: string, userSeal?: string) => void;
 }
 
 export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({ onAuthenticated }) => {
@@ -39,7 +39,11 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({ onAuthenticated 
         setErrorMsg(data?.message || 'ההתחברות נכשלה. בדקו שם משתמש וסיסמה.');
         return;
       }
-      onAuthenticated(data.user as SiteUser, String(data.userToken));
+      onAuthenticated(
+        data.user as SiteUser,
+        String(data.userToken),
+        typeof data.userSeal === 'string' ? data.userSeal : undefined
+      );
     } catch {
       setErrorMsg('שגיאת תקשורת מול השרת. נסו שוב בעוד רגע.');
     } finally {

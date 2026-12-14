@@ -389,6 +389,15 @@ app.get('/robots.txt', (_req, res) => {
   res.send(ROBOTS_TXT);
 });
 
+function extractUserSeal(req: express.Request): string | undefined {
+  const h = req.headers['x-holik-user-seal'];
+  if (typeof h === 'string' && h.trim()) return h.trim();
+  if (req.body && typeof req.body.userSeal === 'string' && req.body.userSeal.trim()) {
+    return req.body.userSeal.trim();
+  }
+  return undefined;
+}
+
 // Site Auth (Username + Password only)
 app.post('/api/auth/register', (req, res) => {
   const { username, password } = (req.body ?? {}) as { username?: unknown; password?: unknown };
@@ -400,6 +409,7 @@ app.post('/api/auth/register', (req, res) => {
   res.status(201).json({
     ok: true,
     userToken: result.userToken,
+    userSeal: result.userSeal,
     sessionId: result.sessionId,
     user: result.user,
   });
@@ -415,6 +425,7 @@ app.post('/api/auth/login', (req, res) => {
   res.status(200).json({
     ok: true,
     userToken: result.userToken,
+    userSeal: result.userSeal,
     sessionId: result.sessionId,
     user: result.user,
   });
@@ -423,12 +434,12 @@ app.post('/api/auth/login', (req, res) => {
 app.post('/api/auth/heartbeat', (req, res) => {
   const token = extractBearer(req) || (req.body && typeof req.body.token === 'string' ? req.body.token : undefined);
   if (!token) {
-    res.status(401).json({ ok: false });
+    res.status(401).json({ ok: false, reason: 'INVALID_TOKEN' });
     return;
   }
-  const result = heartbeatUserSession(token);
+  const result = heartbeatUserSession(token, extractUserSeal(req));
   if (!result.ok) {
-    res.status(401).json({ ok: false });
+    res.status(401).json({ ok: false, reason: result.reason ?? 'INVALID_TOKEN' });
     return;
   }
   res.json(result);
@@ -453,7 +464,8 @@ app.post('/api/user/reward', (req, res) => {
   const result = awardStageRewardToUser(
     token,
     typeof gameId === 'string' ? (gameId as HolikGameId) : 'portal',
-    Number(clearedLevel || 1)
+    Number(clearedLevel || 1),
+    extractUserSeal(req)
   );
   if (!result.ok) {
     res.status(result.status).json({ ok: false, message: result.message });
@@ -469,7 +481,7 @@ app.post('/api/user/buy-holik', (req, res) => {
     return;
   }
   const { holikId } = (req.body ?? {}) as { holikId?: string };
-  const result = buyHolikForUser(token, typeof holikId === 'string' ? holikId : '');
+  const result = buyHolikForUser(token, typeof holikId === 'string' ? holikId : '', extractUserSeal(req));
   if (!result.ok) {
     res.status(result.status).json({ ok: false, message: result.message });
     return;
@@ -484,7 +496,7 @@ app.post('/api/user/equip-holik', (req, res) => {
     return;
   }
   const { holikId } = (req.body ?? {}) as { holikId?: string };
-  const result = equipHolikForUser(token, typeof holikId === 'string' ? holikId : '');
+  const result = equipHolikForUser(token, typeof holikId === 'string' ? holikId : '', extractUserSeal(req));
   if (!result.ok) {
     res.status(result.status).json({ ok: false, message: result.message });
     return;

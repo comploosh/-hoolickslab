@@ -94,3 +94,41 @@ test('formatSessionDurationHe formats seconds, minutes, and hours cleanly in Heb
   assert.equal(formatSessionDurationHe(125), '2 דק׳ 05 שנ׳');
   assert.equal(formatSessionDurationHe(3665), '1 שע׳ 01 דק׳ 05 שנ׳');
 });
+
+test('serverStore signed tokens and userSeal preserve sessions without false logouts and reject forged tokens', async () => {
+  const {
+    adminDeleteUser,
+    awardStageRewardToUser,
+    heartbeatUserSession,
+    registerSiteUser,
+    resolveUserToken,
+  } = await import('./serverStore.ts');
+  const uname = `test_sess_${Date.now()}`;
+  const reg = registerSiteUser(uname, 'TestPass123');
+  assert.equal(reg.ok, true);
+  if (!reg.ok) return;
+
+  assert.ok(reg.userToken.includes('.'));
+  assert.ok(reg.userSeal.includes('.'));
+  assert.ok(resolveUserToken(reg.userToken));
+
+  const hb = heartbeatUserSession(reg.userToken, reg.userSeal);
+  assert.equal(hb.ok, true);
+  assert.equal(hb.user?.username, uname);
+
+  // Forged token must be rejected cleanly
+  assert.equal(resolveUserToken('forged.token'), null);
+  const forgedHb = heartbeatUserSession('forged.token', reg.userSeal);
+  assert.equal(forgedHb.ok, false);
+
+  // Reward increments Klonks & issues updated userSeal
+  const reward = awardStageRewardToUser(reg.userToken, 'portal', 1, reg.userSeal);
+  assert.equal(reward.ok, true);
+  if (reward.ok) {
+    assert.equal(reward.user.klonks, 5);
+  }
+
+  // Cleanup test user from disk store
+  adminDeleteUser(reg.user.id);
+});
+

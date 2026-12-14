@@ -32,6 +32,9 @@ interface StoredDb {
   sessions: UserSessionLog[];
   customArticles: CustomArticleRecord[];
   announcement: SiteAnnouncement | null;
+  activeTokens: Record<string, ActiveUserToken>;
+  adminTokens: Record<string, number>;
+  deletedUserIds: string[];
 }
 
 interface ActiveUserToken {
@@ -40,9 +43,28 @@ interface ActiveUserToken {
   expiresAt: number;
 }
 
+interface SignedUserTokenPayload {
+  uid: string;
+  sid: string;
+  un: string;
+  exp: number;
+}
+
+interface SignedUserSealPayload {
+  id: string;
+  username: string;
+  createdAt: string;
+  klonks: number;
+  unlockedHolikIds: string[];
+  activeHolikId: string;
+  totalLogins: number;
+  lastLoginAt: string | null;
+}
+
 const PRIMARY_DATA_DIR = path.resolve(process.cwd(), '.holik-data');
 const FALLBACK_DATA_DIR = path.join(os.tmpdir(), '.holik-data');
 const ONLINE_IDLE_MS = 90_000;
+const USER_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
 const STARTER_IDS = STARTER_HOLIKS.map((h) => h.id);
 const SHOP_MAP = new Map(SHOP_HOLIKS.map((h) => [h.id, h]));
@@ -54,8 +76,63 @@ const adminTokens = new Map<string, number>();
 let resolvedDataDir: string | null = null;
 let memoryDbFallback: StoredDb | null = null;
 
+function getSessionSecret(): string {
+  return (
+    process.env.SESSION_SECRET ||
+    process.env.ADMIN_PASSWORD ||
+    process.env.ADMIN_PASSWORD_2 ||
+    'holikslab-session-hmac-2026'
+  );
+}
+
+function signPayload(payloadObj: unknown): string {
+  const b64 = Buffer.from(JSON.stringify(payloadObj), 'utf8').toString('base64url');
+  const sig = crypto.createHmac('sha256', getSessionSecret()).update(b64).digest('base64url');
+  return `${b64}.${sig}`;
+}
+
+function verifySignedPayload<T>(token: unknown): T | null {
+  if (typeof token !== 'string' || !token.includes('.')) return null;
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [b64, sig] = parts;
+  if (!b64 || !sig) return null;
+  try {
+    const expected = crypto.createHmac('sha256', getSessionSecret()).update(b64).digest('base64url');
+    const a = Buffer.from(sig, 'utf8');
+    const b = Buffer.from(expected, 'utf8');
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+    return JSON.parse(Buffer.from(b64, 'base64url').toString('utf8')) as T;
+  } catch {
+    return null;
+  }
+}
+
+export function createUserSeal(user: SiteUser): string {
+  const payload: SignedUserSealPayload = {
+    id: user.id,
+    username: user.username,
+    createdAt: user.createdAt,
+    klonks: user.klonks,
+    unlockedHolikIds: [...user.unlockedHolikIds],
+    activeHolikId: user.activeHolikId,
+    totalLogins: user.totalLogins,
+    lastLoginAt: user.lastLoginAt,
+  };
+  return signPayload(payload);
+}
+
 function getWritableDataDir(): string | null {
-  if (resolvedDataDir) return resolvedDataDir;
+  if (resolvedDataDir) {
+    try {
+      if (!fs.existsSync(resolvedDataDir)) {
+        fs.mkdirSync(resolvedDataDir, { recursive: true });
+      }
+      return resolvedDataDir;
+    } catch {
+      resolvedDataDir = null;
+    }
+  }
   for (const candidate of [PRIMARY_DATA_DIR, FALLBACK_DATA_DIR]) {
     try {
       if (!fs.existsSync(candidate)) {
@@ -71,17 +148,29 @@ function getWritableDataDir(): string | null {
   return null;
 }
 
+function emptyDb(): StoredDb {
+  return {
+    users: [],
+    sessions: [],
+    customArticles: [],
+    announcement: null,
+    activeTokens: {},
+    adminTokens: {},
+    deletedUserIds: [],
+  };
+}
+
 function readDb(): StoredDb {
   const dir = getWritableDataDir();
   if (!dir) {
     if (!memoryDbFallback) {
-      memoryDbFallback = { users: [], sessions: [], customArticles: [], announcement: null };
+      memoryDbFallback = emptyDb();
     }
     return memoryDbFallback;
   }
   const dbFile = path.join(dir, 'db.json');
   if (!fs.existsSync(dbFile)) {
-    return { users: [], sessions: [], customArticles: [], announcement: null };
+    return emptyDb();
   }
   try {
     const raw = fs.readFileSync(dbFile, 'utf8');
@@ -91,22 +180,42 @@ function readDb(): StoredDb {
       sessions: Array.isArray(parsed.sessions) ? parsed.sessions : [],
       customArticles: Array.isArray(parsed.customArticles) ? parsed.customArticles : [],
       announcement: parsed.announcement ?? null,
+      activeTokens:
+        parsed.activeTokens && typeof parsed.activeTokens === 'object' ? parsed.activeTokens : {},
+      adminTokens:
+        parsed.adminTokens && typeof parsed.adminTokens === 'object' ? parsed.adminTokens : {},
+      deletedUserIds: Array.isArray(parsed.deletedUserIds) ? parsed.deletedUserIds : [],
     };
   } catch {
-    return { users: [], sessions: [], customArticles: [], announcement: null };
+    return emptyDb();
   }
 }
 
 function writeDb(db: StoredDb): void {
+  const now = Date.now();
+  for (const [tok, info] of Object.entries(db.activeTokens)) {
+    if (!info || info.expiresAt <= now) delete db.activeTokens[tok];
+  }
+  for (const [tok, exp] of Object.entries(db.adminTokens)) {
+    if (!exp || exp <= now) delete db.adminTokens[tok];
+  }
   const dir = getWritableDataDir();
   if (!dir) {
     memoryDbFallback = db;
     return;
   }
-  const dbFile = path.join(dir, 'db.json');
-  const tmpFile = `${dbFile}.tmp`;
-  fs.writeFileSync(tmpFile, JSON.stringify(db, null, 2), 'utf8');
-  fs.renameSync(tmpFile, dbFile);
+  try {
+    if (!fs.existsSync(dir)) {
+      fs.mkdirSync(dir, { recursive: true });
+    }
+    const dbFile = path.join(dir, 'db.json');
+    const tmpFile = `${dbFile}.tmp`;
+    fs.writeFileSync(tmpFile, JSON.stringify(db, null, 2), 'utf8');
+    fs.renameSync(tmpFile, dbFile);
+  } catch {
+    resolvedDataDir = null;
+    memoryDbFallback = db;
+  }
 }
 
 function hashPassword(password: string): string {
@@ -163,8 +272,9 @@ export function validateUsernameAndPassword(
 
 function openUserSession(db: StoredDb, user: StoredUser): { userToken: string; session: UserSessionLog } {
   const nowIso = new Date().toISOString();
+  const sessionId = `sess_${crypto.randomBytes(10).toString('hex')}`;
   const session: UserSessionLog = {
-    id: `sess_${crypto.randomBytes(10).toString('hex')}`,
+    id: sessionId,
     userId: user.id,
     username: user.username,
     loginAt: nowIso,
@@ -180,12 +290,21 @@ function openUserSession(db: StoredDb, user: StoredUser): { userToken: string; s
     db.sessions = db.sessions.slice(0, 500);
   }
 
-  const userToken = crypto.randomBytes(32).toString('hex');
-  activeUserTokens.set(userToken, {
+  const expiresAt = Date.now() + USER_TOKEN_TTL_MS;
+  const userToken = signPayload({
+    uid: user.id,
+    sid: session.id,
+    un: user.username,
+    exp: expiresAt,
+  } satisfies SignedUserTokenPayload);
+
+  const tokenRecord: ActiveUserToken = {
     userId: user.id,
     sessionId: session.id,
-    expiresAt: Date.now() + 7 * 24 * 60 * 60 * 1000,
-  });
+    expiresAt,
+  };
+  activeUserTokens.set(userToken, tokenRecord);
+  db.activeTokens[userToken] = tokenRecord;
 
   return { userToken, session };
 }
@@ -215,11 +334,13 @@ export function registerSiteUser(rawUsername: unknown, rawPassword: unknown) {
   db.users.push(user);
   const { userToken, session } = openUserSession(db, user);
   writeDb(db);
+  const publicUser = toPublicUser(user);
   return {
     ok: true as const,
     userToken,
+    userSeal: createUserSeal(publicUser),
     sessionId: session.id,
-    user: toPublicUser(user),
+    user: publicUser,
   };
 }
 
@@ -236,71 +357,192 @@ export function loginSiteUser(rawUsername: unknown, rawPassword: unknown) {
   }
   const { userToken, session } = openUserSession(db, user);
   writeDb(db);
+  const publicUser = toPublicUser(user);
   return {
     ok: true as const,
     userToken,
+    userSeal: createUserSeal(publicUser),
     sessionId: session.id,
-    user: toPublicUser(user),
+    user: publicUser,
   };
 }
 
 export function resolveUserToken(token: string | undefined): ActiveUserToken | null {
   if (!token) return null;
-  const info = activeUserTokens.get(token);
-  if (!info) return null;
-  if (Date.now() > info.expiresAt) {
-    activeUserTokens.delete(token);
+  const now = Date.now();
+  const cached = activeUserTokens.get(token);
+  if (cached) {
+    if (now > cached.expiresAt) {
+      activeUserTokens.delete(token);
+      return null;
+    }
+    return cached;
+  }
+
+  const db = readDb();
+  const persisted = db.activeTokens[token];
+  if (persisted) {
+    if (now > persisted.expiresAt) {
+      delete db.activeTokens[token];
+      writeDb(db);
+      return null;
+    }
+    if (db.deletedUserIds.includes(persisted.userId)) {
+      return null;
+    }
+    activeUserTokens.set(token, persisted);
+    return persisted;
+  }
+
+  // Stateless HMAC token fallback (survives server restarts & multi-instance Cloud Run routing)
+  const signed = verifySignedPayload<SignedUserTokenPayload>(token);
+  if (!signed || !signed.uid || !signed.sid || typeof signed.exp !== 'number') {
     return null;
   }
-  return info;
+  if (now > signed.exp || db.deletedUserIds.includes(signed.uid)) {
+    return null;
+  }
+  const restored: ActiveUserToken = {
+    userId: signed.uid,
+    sessionId: signed.sid,
+    expiresAt: signed.exp,
+  };
+  activeUserTokens.set(token, restored);
+  return restored;
 }
 
-export function heartbeatUserSession(token: string): { ok: boolean; user?: SiteUser; durationSeconds?: number } {
+function findOrRestoreUser(
+  db: StoredDb,
+  info: ActiveUserToken,
+  userSeal?: string
+): { user: StoredUser | null; deleted: boolean; mutated: boolean } {
+  if (db.deletedUserIds.includes(info.userId)) {
+    return { user: null, deleted: true, mutated: false };
+  }
+  const existing = db.users.find((u) => u.id === info.userId);
+  if (existing) {
+    return { user: existing, deleted: false, mutated: false };
+  }
+  if (userSeal) {
+    const sealed = verifySignedPayload<SignedUserSealPayload>(userSeal);
+    if (sealed && sealed.id === info.userId && typeof sealed.username === 'string') {
+      const validIds = Array.isArray(sealed.unlockedHolikIds)
+        ? Array.from(new Set([...STARTER_IDS, ...sealed.unlockedHolikIds]))
+        : [...STARTER_IDS];
+      const activeId = validIds.includes(sealed.activeHolikId)
+        ? sealed.activeHolikId
+        : STARTER_IDS[0];
+      const recreated: StoredUser = {
+        id: sealed.id,
+        username: sealed.username,
+        usernameLower: sealed.username.toLowerCase(),
+        passwordHash: hashPassword(crypto.randomBytes(16).toString('hex')),
+        createdAt: sealed.createdAt || new Date().toISOString(),
+        klonks: Math.max(0, Number(sealed.klonks) || 0),
+        unlockedHolikIds: validIds,
+        activeHolikId: activeId,
+        totalLogins: Math.max(1, Number(sealed.totalLogins) || 1),
+        lastLoginAt: sealed.lastLoginAt || new Date().toISOString(),
+      };
+      db.users.push(recreated);
+      const nowIso = new Date().toISOString();
+      if (!db.sessions.some((s) => s.id === info.sessionId)) {
+        db.sessions.unshift({
+          id: info.sessionId,
+          userId: recreated.id,
+          username: recreated.username,
+          loginAt: nowIso,
+          lastSeenAt: nowIso,
+          logoutAt: null,
+          durationSeconds: 0,
+          isActive: true,
+        });
+      }
+      return { user: recreated, deleted: false, mutated: true };
+    }
+  }
+  return { user: null, deleted: false, mutated: false };
+}
+
+export function heartbeatUserSession(
+  token: string,
+  userSeal?: string
+): { ok: boolean; reason?: 'USER_DELETED' | 'INVALID_TOKEN'; user?: SiteUser; userSeal?: string; durationSeconds?: number; ephemeralSync?: boolean } {
   const info = resolveUserToken(token);
-  if (!info) return { ok: false };
+  if (!info) return { ok: false, reason: 'INVALID_TOKEN' };
   const db = readDb();
-  const user = db.users.find((u) => u.id === info.userId);
-  if (!user) return { ok: false };
+  const { user, deleted, mutated } = findOrRestoreUser(db, info, userSeal);
+  if (deleted) return { ok: false, reason: 'USER_DELETED' };
+  if (!user) {
+    // Valid HMAC token on an ephemeral cold-started instance without userSeal yet — never kick user out!
+    return { ok: true, ephemeralSync: true, durationSeconds: 0 };
+  }
 
   const nowMs = Date.now();
   const nowIso = new Date(nowMs).toISOString();
   let durationSeconds = 0;
-  const session = db.sessions.find((s) => s.id === info.sessionId);
-  if (session) {
-    session.lastSeenAt = nowIso;
-    session.isActive = true;
-    const loginMs = new Date(session.loginAt).getTime();
-    durationSeconds = Math.max(0, Math.round((nowMs - loginMs) / 1000));
-    session.durationSeconds = durationSeconds;
+  let session = db.sessions.find((s) => s.id === info.sessionId);
+  if (!session) {
+    session = {
+      id: info.sessionId,
+      userId: user.id,
+      username: user.username,
+      loginAt: nowIso,
+      lastSeenAt: nowIso,
+      logoutAt: null,
+      durationSeconds: 0,
+      isActive: true,
+    };
+    db.sessions.unshift(session);
+  }
+  session.lastSeenAt = nowIso;
+  session.isActive = true;
+  const loginMs = new Date(session.loginAt).getTime();
+  durationSeconds = Math.max(0, Math.round((nowMs - loginMs) / 1000));
+  session.durationSeconds = durationSeconds;
+  if (mutated || session) {
     writeDb(db);
   }
-  return { ok: true, user: toPublicUser(user), durationSeconds };
+  const publicUser = toPublicUser(user);
+  return {
+    ok: true,
+    user: publicUser,
+    userSeal: createUserSeal(publicUser),
+    durationSeconds,
+  };
 }
 
 export function logoutUserSession(token: string): void {
-  const info = activeUserTokens.get(token);
-  if (!info) return;
+  const info = resolveUserToken(token);
   activeUserTokens.delete(token);
   const db = readDb();
-  const session = db.sessions.find((s) => s.id === info.sessionId);
-  if (session) {
-    const nowMs = Date.now();
-    const nowIso = new Date(nowMs).toISOString();
-    session.lastSeenAt = nowIso;
-    session.logoutAt = nowIso;
-    session.isActive = false;
-    const loginMs = new Date(session.loginAt).getTime();
-    session.durationSeconds = Math.max(0, Math.round((nowMs - loginMs) / 1000));
-    writeDb(db);
+  delete db.activeTokens[token];
+  if (info) {
+    const session = db.sessions.find((s) => s.id === info.sessionId);
+    if (session) {
+      const nowMs = Date.now();
+      const nowIso = new Date(nowMs).toISOString();
+      session.lastSeenAt = nowIso;
+      session.logoutAt = nowIso;
+      session.isActive = false;
+      const loginMs = new Date(session.loginAt).getTime();
+      session.durationSeconds = Math.max(0, Math.round((nowMs - loginMs) / 1000));
+    }
   }
+  writeDb(db);
 }
 
-export function awardStageRewardToUser(token: string, gameId: HolikGameId, clearedLevel: number) {
+export function awardStageRewardToUser(
+  token: string,
+  gameId: HolikGameId,
+  clearedLevel: number,
+  userSeal?: string
+) {
   const info = resolveUserToken(token);
   if (!info) return { ok: false as const, status: 401, message: 'נדרשת התחברות.' };
   const db = readDb();
-  const user = db.users.find((u) => u.id === info.userId);
-  if (!user) return { ok: false as const, status: 401, message: 'המשתמש לא נמצא.' };
+  const { user, deleted } = findOrRestoreUser(db, info, userSeal);
+  if (deleted || !user) return { ok: false as const, status: 401, message: 'המשתמש לא נמצא.' };
 
   const activeHolik = getHolikById(user.activeHolikId);
   const buffs = aggregateGameBuffs(activeHolik, gameId);
@@ -308,10 +550,11 @@ export function awardStageRewardToUser(token: string, gameId: HolikGameId, clear
 
   user.klonks = (user.klonks || 0) + earned;
   writeDb(db);
-  return { ok: true as const, earned, user: toPublicUser(user) };
+  const publicUser = toPublicUser(user);
+  return { ok: true as const, earned, user: publicUser, userSeal: createUserSeal(publicUser) };
 }
 
-export function buyHolikForUser(token: string, holikId: string) {
+export function buyHolikForUser(token: string, holikId: string, userSeal?: string) {
   const info = resolveUserToken(token);
   if (!info) return { ok: false as const, status: 401, message: 'נדרשת התחברות.' };
   const target = SHOP_MAP.get(holikId);
@@ -319,8 +562,8 @@ export function buyHolikForUser(token: string, holikId: string) {
     return { ok: false as const, status: 404, message: 'החוליק המבוקש לא נמצא בחנות.' };
   }
   const db = readDb();
-  const user = db.users.find((u) => u.id === info.userId);
-  if (!user) return { ok: false as const, status: 401, message: 'המשתמש לא נמצא.' };
+  const { user, deleted } = findOrRestoreUser(db, info, userSeal);
+  if (deleted || !user) return { ok: false as const, status: 401, message: 'המשתמש לא נמצא.' };
 
   if (user.unlockedHolikIds.includes(holikId)) {
     return { ok: false as const, status: 400, message: 'החוליק הזה כבר נמצא בתיבה שלך.' };
@@ -333,22 +576,24 @@ export function buyHolikForUser(token: string, holikId: string) {
   user.unlockedHolikIds.push(holikId);
   user.activeHolikId = holikId;
   writeDb(db);
-  return { ok: true as const, user: toPublicUser(user) };
+  const publicUser = toPublicUser(user);
+  return { ok: true as const, user: publicUser, userSeal: createUserSeal(publicUser) };
 }
 
-export function equipHolikForUser(token: string, holikId: string) {
+export function equipHolikForUser(token: string, holikId: string, userSeal?: string) {
   const info = resolveUserToken(token);
   if (!info) return { ok: false as const, status: 401, message: 'נדרשת התחברות.' };
   const db = readDb();
-  const user = db.users.find((u) => u.id === info.userId);
-  if (!user) return { ok: false as const, status: 401, message: 'המשתמש לא נמצא.' };
+  const { user, deleted } = findOrRestoreUser(db, info, userSeal);
+  if (deleted || !user) return { ok: false as const, status: 401, message: 'המשתמש לא נמצא.' };
 
   if (!user.unlockedHolikIds.includes(holikId)) {
     return { ok: false as const, status: 403, message: 'חוליק זה עדיין לא נפתח בתיבה שלך.' };
   }
   user.activeHolikId = holikId;
   writeDb(db);
-  return { ok: true as const, user: toPublicUser(user) };
+  const publicUser = toPublicUser(user);
+  return { ok: true as const, user: publicUser, userSeal: createUserSeal(publicUser) };
 }
 
 export function issueStep1Token(): string {
@@ -356,17 +601,21 @@ export function issueStep1Token(): string {
   for (const [k, exp] of step1Tokens) {
     if (exp < now) step1Tokens.delete(k);
   }
-  const token = crypto.randomBytes(24).toString('hex');
-  step1Tokens.set(token, now + 3 * 60 * 1000);
+  const exp = now + 3 * 60 * 1000;
+  const token = signPayload({ kind: 'step1', n: crypto.randomBytes(12).toString('hex'), exp });
+  step1Tokens.set(token, exp);
   return token;
 }
 
 export function consumeStep1Token(token: string): boolean {
   if (!token) return false;
   const exp = step1Tokens.get(token);
-  if (!exp) return false;
-  step1Tokens.delete(token);
-  return Date.now() <= exp;
+  if (exp) {
+    step1Tokens.delete(token);
+    return Date.now() <= exp;
+  }
+  const signed = verifySignedPayload<{ kind?: string; exp?: number }>(token);
+  return Boolean(signed && signed.kind === 'step1' && typeof signed.exp === 'number' && Date.now() <= signed.exp);
 }
 
 export function issueAdminToken(): string {
@@ -374,20 +623,34 @@ export function issueAdminToken(): string {
   for (const [k, exp] of adminTokens) {
     if (exp < now) adminTokens.delete(k);
   }
-  const token = crypto.randomBytes(32).toString('hex');
-  adminTokens.set(token, now + 60 * 60 * 1000);
+  const exp = now + 4 * 60 * 60 * 1000;
+  const token = signPayload({ kind: 'admin', n: crypto.randomBytes(12).toString('hex'), exp });
+  adminTokens.set(token, exp);
+  const db = readDb();
+  db.adminTokens[token] = exp;
+  writeDb(db);
   return token;
 }
 
 export function verifyAdminBearerToken(token: string | undefined): boolean {
   if (!token) return false;
+  const now = Date.now();
   const exp = adminTokens.get(token);
-  if (!exp) return false;
-  if (Date.now() > exp) {
-    adminTokens.delete(token);
-    return false;
+  if (exp) {
+    if (now > exp) {
+      adminTokens.delete(token);
+      return false;
+    }
+    return true;
   }
-  return true;
+  const db = readDb();
+  const dbExp = db.adminTokens[token];
+  if (dbExp && now <= dbExp) {
+    adminTokens.set(token, dbExp);
+    return true;
+  }
+  const signed = verifySignedPayload<{ kind?: string; exp?: number }>(token);
+  return Boolean(signed && signed.kind === 'admin' && typeof signed.exp === 'number' && now <= signed.exp);
 }
 
 export function getPublicLabContent(): {
@@ -486,8 +749,17 @@ export function adminDeleteUser(userId: string) {
   const before = db.users.length;
   db.users = db.users.filter((u) => u.id !== userId);
   db.sessions = db.sessions.filter((s) => s.userId !== userId);
+  if (!db.deletedUserIds.includes(userId)) {
+    db.deletedUserIds.push(userId);
+    if (db.deletedUserIds.length > 500) {
+      db.deletedUserIds = db.deletedUserIds.slice(-500);
+    }
+  }
   for (const [t, info] of activeUserTokens) {
     if (info.userId === userId) activeUserTokens.delete(t);
+  }
+  for (const [t, info] of Object.entries(db.activeTokens)) {
+    if (info.userId === userId) delete db.activeTokens[t];
   }
   if (db.users.length === before) {
     return { ok: false as const, status: 404, message: 'המשתמש לא נמצא.' };

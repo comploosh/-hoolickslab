@@ -20,10 +20,163 @@ const memDb = {
   sessions: [],
   customArticles: [],
   announcement: null,
+  activeTokens: {},
+  adminTokens: {},
+  deletedUserIds: [],
 };
 const memTokens = new Map();
 const memStep1 = new Map();
 const memAdminTokens = new Map();
+const USER_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+
+function toBase64Url(bytes) {
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+function fromBase64Url(str) {
+  const padded = str.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((str.length + 3) % 4);
+  const bin = atob(padded);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes;
+}
+
+function getWorkerSessionSecret(env) {
+  return (
+    (typeof env?.SESSION_SECRET === 'string' && env.SESSION_SECRET) ||
+    (typeof env?.ADMIN_PASSWORD === 'string' && env.ADMIN_PASSWORD) ||
+    (typeof env?.ADMIN_PASSWORD_2 === 'string' && env.ADMIN_PASSWORD_2) ||
+    'holikslab-session-hmac-2026'
+  );
+}
+
+async function signEdgePayload(env, payloadObj) {
+  const enc = new TextEncoder();
+  const b64 = toBase64Url(enc.encode(JSON.stringify(payloadObj)));
+  const key = await crypto.subtle.importKey(
+    'raw',
+    enc.encode(getWorkerSessionSecret(env)),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign']
+  );
+  const sigBuf = await crypto.subtle.sign('HMAC', key, enc.encode(b64));
+  return `${b64}.${toBase64Url(new Uint8Array(sigBuf))}`;
+}
+
+async function verifyEdgePayload(env, token) {
+  if (typeof token !== 'string' || !token.includes('.')) return null;
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [b64, sig] = parts;
+  if (!b64 || !sig) return null;
+  try {
+    const enc = new TextEncoder();
+    const key = await crypto.subtle.importKey(
+      'raw',
+      enc.encode(getWorkerSessionSecret(env)),
+      { name: 'HMAC', hash: 'SHA-256' },
+      false,
+      ['sign']
+    );
+    const sigBuf = await crypto.subtle.sign('HMAC', key, enc.encode(b64));
+    const expected = toBase64Url(new Uint8Array(sigBuf));
+    if (!verifyAdminPassword(sig, expected)) return null;
+    return JSON.parse(new TextDecoder().decode(fromBase64Url(b64)));
+  } catch {
+    return null;
+  }
+}
+
+async function createWorkerUserSeal(env, user) {
+  return signEdgePayload(env, {
+    id: user.id,
+    username: user.username,
+    createdAt: user.createdAt,
+    klonks: user.klonks,
+    unlockedHolikIds: [...user.unlockedHolikIds],
+    activeHolikId: user.activeHolikId,
+    totalLogins: user.totalLogins,
+    lastLoginAt: user.lastLoginAt,
+  });
+}
+
+async function resolveWorkerUserToken(env, db, token) {
+  if (!token) return null;
+  const now = Date.now();
+  const cached = memTokens.get(token);
+  if (cached) {
+    if (now > cached.expiresAt) {
+      memTokens.delete(token);
+      return null;
+    }
+    if (db.deletedUserIds.includes(cached.userId)) return null;
+    return cached;
+  }
+  const persisted = db.activeTokens?.[token];
+  if (persisted) {
+    if (now > persisted.expiresAt) {
+      delete db.activeTokens[token];
+      return null;
+    }
+    if (db.deletedUserIds.includes(persisted.userId)) return null;
+    memTokens.set(token, persisted);
+    return persisted;
+  }
+  const signed = await verifyEdgePayload(env, token);
+  if (!signed || !signed.uid || !signed.sid || typeof signed.exp !== 'number') return null;
+  if (now > signed.exp || db.deletedUserIds.includes(signed.uid)) return null;
+  const restored = { userId: signed.uid, sessionId: signed.sid, expiresAt: signed.exp };
+  memTokens.set(token, restored);
+  return restored;
+}
+
+async function findOrRestoreWorkerUser(env, db, info, userSeal) {
+  if (db.deletedUserIds.includes(info.userId)) {
+    return { user: null, deleted: true, mutated: false };
+  }
+  const existing = db.users.find((u) => u.id === info.userId);
+  if (existing) return { user: existing, deleted: false, mutated: false };
+  if (userSeal) {
+    const sealed = await verifyEdgePayload(env, userSeal);
+    if (sealed && sealed.id === info.userId && typeof sealed.username === 'string') {
+      const validIds = Array.isArray(sealed.unlockedHolikIds)
+        ? Array.from(new Set([...STARTER_IDS, ...sealed.unlockedHolikIds]))
+        : [...STARTER_IDS];
+      const activeId = validIds.includes(sealed.activeHolikId) ? sealed.activeHolikId : STARTER_IDS[0];
+      const recreated = {
+        id: sealed.id,
+        username: sealed.username,
+        usernameLower: sealed.username.toLowerCase(),
+        passwordHash: await hashPasswordEdge(randomHex(16)),
+        createdAt: sealed.createdAt || new Date().toISOString(),
+        klonks: Math.max(0, Number(sealed.klonks) || 0),
+        unlockedHolikIds: validIds,
+        activeHolikId: activeId,
+        totalLogins: Math.max(1, Number(sealed.totalLogins) || 1),
+        lastLoginAt: sealed.lastLoginAt || new Date().toISOString(),
+      };
+      db.users.push(recreated);
+      const nowIso = new Date().toISOString();
+      if (!db.sessions.some((s) => s.id === info.sessionId)) {
+        db.sessions.unshift({
+          id: info.sessionId,
+          userId: recreated.id,
+          username: recreated.username,
+          loginAt: nowIso,
+          lastSeenAt: nowIso,
+          logoutAt: null,
+          durationSeconds: 0,
+          isActive: true,
+        });
+      }
+      return { user: recreated, deleted: false, mutated: true };
+    }
+  }
+  return { user: null, deleted: false, mutated: false };
+}
 
 async function loadWorkerDb(env) {
   if (env?.HOLIK_KV && typeof env.HOLIK_KV.get === 'function') {
@@ -35,6 +188,9 @@ async function loadWorkerDb(env) {
           sessions: Array.isArray(raw.sessions) ? raw.sessions : [],
           customArticles: Array.isArray(raw.customArticles) ? raw.customArticles : [],
           announcement: raw.announcement ?? null,
+          activeTokens: raw.activeTokens && typeof raw.activeTokens === 'object' ? raw.activeTokens : {},
+          adminTokens: raw.adminTokens && typeof raw.adminTokens === 'object' ? raw.adminTokens : {},
+          deletedUserIds: Array.isArray(raw.deletedUserIds) ? raw.deletedUserIds : [],
         };
       }
     } catch {
@@ -45,10 +201,24 @@ async function loadWorkerDb(env) {
 }
 
 async function saveWorkerDb(env, db) {
+  const now = Date.now();
+  if (db.activeTokens) {
+    for (const [tok, info] of Object.entries(db.activeTokens)) {
+      if (!info || info.expiresAt <= now) delete db.activeTokens[tok];
+    }
+  }
+  if (db.adminTokens) {
+    for (const [tok, exp] of Object.entries(db.adminTokens)) {
+      if (!exp || exp <= now) delete db.adminTokens[tok];
+    }
+  }
   memDb.users = db.users;
   memDb.sessions = db.sessions;
   memDb.customArticles = db.customArticles;
   memDb.announcement = db.announcement;
+  memDb.activeTokens = db.activeTokens || {};
+  memDb.adminTokens = db.adminTokens || {};
+  memDb.deletedUserIds = db.deletedUserIds || [];
   if (env?.HOLIK_KV && typeof env.HOLIK_KV.put === 'function') {
     try {
       await env.HOLIK_KV.put('holik_db_v1', JSON.stringify(db));
@@ -111,6 +281,13 @@ function extractBearerHeader(request) {
   const auth = request.headers.get('Authorization') || '';
   const m = auth.match(/^Bearer\s+(.+)$/i);
   return m ? m[1].trim() : '';
+}
+
+function extractWorkerUserSeal(request, body) {
+  const h = request.headers.get('X-Holik-User-Seal') || '';
+  if (h.trim()) return h.trim();
+  if (body && typeof body.userSeal === 'string' && body.userSeal.trim()) return body.userSeal.trim();
+  return '';
 }
 
 function buildAdminOverviewEdge(db) {
@@ -572,10 +749,21 @@ export default {
       };
       db.users.push(user);
       db.sessions.unshift(session);
+      const expiresAt = Date.now() + USER_TOKEN_TTL_MS;
+      const userToken = await signEdgePayload(env, {
+        uid: user.id,
+        sid: session.id,
+        un: user.username,
+        exp: expiresAt,
+      });
+      const tokenRecord = { userId: user.id, sessionId: session.id, expiresAt };
+      memTokens.set(userToken, tokenRecord);
+      db.activeTokens = db.activeTokens || {};
+      db.activeTokens[userToken] = tokenRecord;
       await saveWorkerDb(env, db);
-      const userToken = randomHex(24);
-      memTokens.set(userToken, { userId: user.id, sessionId: session.id, expiresAt: Date.now() + 7 * 86400_000 });
-      return jsonResponse({ ok: true, userToken, sessionId: session.id, user: toPublicUser(user) }, 201);
+      const pubUser = toPublicUser(user);
+      const userSeal = await createWorkerUserSeal(env, pubUser);
+      return jsonResponse({ ok: true, userToken, userSeal, sessionId: session.id, user: pubUser }, 201);
     }
 
     if (p === '/api/auth/login' && request.method === 'POST') {
@@ -601,38 +789,66 @@ export default {
         isActive: true,
       };
       db.sessions.unshift(session);
+      const expiresAt = Date.now() + USER_TOKEN_TTL_MS;
+      const userToken = await signEdgePayload(env, {
+        uid: user.id,
+        sid: session.id,
+        un: user.username,
+        exp: expiresAt,
+      });
+      const tokenRecord = { userId: user.id, sessionId: session.id, expiresAt };
+      memTokens.set(userToken, tokenRecord);
+      db.activeTokens = db.activeTokens || {};
+      db.activeTokens[userToken] = tokenRecord;
       await saveWorkerDb(env, db);
-      const userToken = randomHex(24);
-      memTokens.set(userToken, { userId: user.id, sessionId: session.id, expiresAt: Date.now() + 7 * 86400_000 });
-      return jsonResponse({ ok: true, userToken, sessionId: session.id, user: toPublicUser(user) });
+      const pubUser = toPublicUser(user);
+      const userSeal = await createWorkerUserSeal(env, pubUser);
+      return jsonResponse({ ok: true, userToken, userSeal, sessionId: session.id, user: pubUser });
     }
 
     if (p === '/api/auth/heartbeat' && request.method === 'POST') {
       const body = await request.json().catch(() => ({}));
       const token = extractBearerHeader(request) || (typeof body.token === 'string' ? body.token : '');
-      const info = memTokens.get(token);
-      if (!info) return jsonResponse({ ok: false }, 401);
       const db = await loadWorkerDb(env);
-      const user = db.users.find((u) => u.id === info.userId);
-      const session = db.sessions.find((s) => s.id === info.sessionId);
-      if (!user) return jsonResponse({ ok: false }, 401);
-      if (session) {
-        const nowMs = Date.now();
-        session.lastSeenAt = new Date(nowMs).toISOString();
-        session.isActive = true;
-        session.durationSeconds = Math.max(0, Math.round((nowMs - new Date(session.loginAt).getTime()) / 1000));
-        await saveWorkerDb(env, db);
+      const info = await resolveWorkerUserToken(env, db, token);
+      if (!info) return jsonResponse({ ok: false, reason: 'INVALID_TOKEN' }, 401);
+      const seal = extractWorkerUserSeal(request, body);
+      const { user, deleted } = await findOrRestoreWorkerUser(env, db, info, seal);
+      if (deleted) return jsonResponse({ ok: false, reason: 'USER_DELETED' }, 401);
+      if (!user) return jsonResponse({ ok: true, ephemeralSync: true });
+      let session = db.sessions.find((s) => s.id === info.sessionId);
+      const nowMs = Date.now();
+      const nowIso = new Date(nowMs).toISOString();
+      if (!session) {
+        session = {
+          id: info.sessionId,
+          userId: user.id,
+          username: user.username,
+          loginAt: nowIso,
+          lastSeenAt: nowIso,
+          logoutAt: null,
+          durationSeconds: 0,
+          isActive: true,
+        };
+        db.sessions.unshift(session);
       }
-      return jsonResponse({ ok: true, user: toPublicUser(user) });
+      session.lastSeenAt = nowIso;
+      session.isActive = true;
+      session.durationSeconds = Math.max(0, Math.round((nowMs - new Date(session.loginAt).getTime()) / 1000));
+      await saveWorkerDb(env, db);
+      const pubUser = toPublicUser(user);
+      const userSeal = await createWorkerUserSeal(env, pubUser);
+      return jsonResponse({ ok: true, user: pubUser, userSeal });
     }
 
     if (p === '/api/auth/logout' && request.method === 'POST') {
       const body = await request.json().catch(() => ({}));
       const token = extractBearerHeader(request) || (typeof body.token === 'string' ? body.token : '');
-      const info = memTokens.get(token);
+      const db = await loadWorkerDb(env);
+      const info = await resolveWorkerUserToken(env, db, token);
+      memTokens.delete(token);
+      if (db.activeTokens) delete db.activeTokens[token];
       if (info) {
-        memTokens.delete(token);
-        const db = await loadWorkerDb(env);
         const session = db.sessions.find((s) => s.id === info.sessionId);
         if (session) {
           const nowMs = Date.now();
@@ -640,38 +856,40 @@ export default {
           session.logoutAt = session.lastSeenAt;
           session.isActive = false;
           session.durationSeconds = Math.max(0, Math.round((nowMs - new Date(session.loginAt).getTime()) / 1000));
-          await saveWorkerDb(env, db);
         }
       }
+      await saveWorkerDb(env, db);
       return jsonResponse({ ok: true });
     }
 
     if (p === '/api/user/reward' && request.method === 'POST') {
       const token = extractBearerHeader(request);
-      const info = memTokens.get(token);
-      if (!info) return jsonResponse({ ok: false, message: 'נדרשת התחברות.' }, 401);
       const body = await request.json().catch(() => ({}));
+      const db = await loadWorkerDb(env);
+      const info = await resolveWorkerUserToken(env, db, token);
+      if (!info) return jsonResponse({ ok: false, message: 'נדרשת התחברות.' }, 401);
+      const { user, deleted } = await findOrRestoreWorkerUser(env, db, info, extractWorkerUserSeal(request, body));
+      if (deleted || !user) return jsonResponse({ ok: false, message: 'המשתמש לא נמצא.' }, 401);
       const level = Math.max(1, Math.floor(Number(body.clearedLevel || 1)));
       const earned = 5 + Math.floor((level - 1) / 3) * 3;
-      const db = await loadWorkerDb(env);
-      const user = db.users.find((u) => u.id === info.userId);
-      if (!user) return jsonResponse({ ok: false }, 401);
       user.klonks = (user.klonks || 0) + earned;
       await saveWorkerDb(env, db);
-      return jsonResponse({ ok: true, earned, user: toPublicUser(user) });
+      const pubUser = toPublicUser(user);
+      const userSeal = await createWorkerUserSeal(env, pubUser);
+      return jsonResponse({ ok: true, earned, user: pubUser, userSeal });
     }
 
     if (p === '/api/user/buy-holik' && request.method === 'POST') {
       const token = extractBearerHeader(request);
-      const info = memTokens.get(token);
-      if (!info) return jsonResponse({ ok: false, message: 'נדרשת התחברות.' }, 401);
       const body = await request.json().catch(() => ({}));
+      const db = await loadWorkerDb(env);
+      const info = await resolveWorkerUserToken(env, db, token);
+      if (!info) return jsonResponse({ ok: false, message: 'נדרשת התחברות.' }, 401);
       const holikId = String(body.holikId || '');
       const price = getShopHolikPrice(holikId);
       if (price === null) return jsonResponse({ ok: false, message: 'חוליק לא נמצא בחנות.' }, 404);
-      const db = await loadWorkerDb(env);
-      const user = db.users.find((u) => u.id === info.userId);
-      if (!user) return jsonResponse({ ok: false }, 401);
+      const { user, deleted } = await findOrRestoreWorkerUser(env, db, info, extractWorkerUserSeal(request, body));
+      if (deleted || !user) return jsonResponse({ ok: false }, 401);
       if (user.unlockedHolikIds.includes(holikId)) {
         return jsonResponse({ ok: false, message: 'החוליק כבר בתיבה.' }, 400);
       }
@@ -682,23 +900,27 @@ export default {
       user.unlockedHolikIds.push(holikId);
       user.activeHolikId = holikId;
       await saveWorkerDb(env, db);
-      return jsonResponse({ ok: true, user: toPublicUser(user) });
+      const pubUser = toPublicUser(user);
+      const userSeal = await createWorkerUserSeal(env, pubUser);
+      return jsonResponse({ ok: true, user: pubUser, userSeal });
     }
 
     if (p === '/api/user/equip-holik' && request.method === 'POST') {
       const token = extractBearerHeader(request);
-      const info = memTokens.get(token);
-      if (!info) return jsonResponse({ ok: false, message: 'נדרשת התחברות.' }, 401);
       const body = await request.json().catch(() => ({}));
-      const holikId = String(body.holikId || '');
       const db = await loadWorkerDb(env);
-      const user = db.users.find((u) => u.id === info.userId);
-      if (!user || !user.unlockedHolikIds.includes(holikId)) {
+      const info = await resolveWorkerUserToken(env, db, token);
+      if (!info) return jsonResponse({ ok: false, message: 'נדרשת התחברות.' }, 401);
+      const holikId = String(body.holikId || '');
+      const { user, deleted } = await findOrRestoreWorkerUser(env, db, info, extractWorkerUserSeal(request, body));
+      if (deleted || !user || !user.unlockedHolikIds.includes(holikId)) {
         return jsonResponse({ ok: false, message: 'אין הרשאה.' }, 403);
       }
       user.activeHolikId = holikId;
       await saveWorkerDb(env, db);
-      return jsonResponse({ ok: true, user: toPublicUser(user) });
+      const pubUser = toPublicUser(user);
+      const userSeal = await createWorkerUserSeal(env, pubUser);
+      return jsonResponse({ ok: true, user: pubUser, userSeal });
     }
 
     if (p === '/api/admin-check-step1' && request.method === 'POST') {
@@ -706,8 +928,9 @@ export default {
       const submitted1 = typeof body.password1 === 'string' ? body.password1 : '';
       const expected1 = typeof env?.ADMIN_PASSWORD === 'string' ? env.ADMIN_PASSWORD : '';
       if (verifyAdminPassword(submitted1, expected1)) {
-        const step1Token = randomHex(20);
-        memStep1.set(step1Token, Date.now() + 180_000);
+        const exp = Date.now() + 180_000;
+        const step1Token = await signEdgePayload(env, { kind: 'step1', n: randomHex(8), exp });
+        memStep1.set(step1Token, exp);
         return jsonResponse({ matched: true, step1Token });
       }
       return jsonResponse({ matched: false });
@@ -725,25 +948,46 @@ export default {
       if (step1Token) {
         const exp = memStep1.get(step1Token);
         memStep1.delete(step1Token);
-        step1Valid = Boolean(exp && Date.now() <= exp);
+        if (exp && Date.now() <= exp) {
+          step1Valid = true;
+        } else {
+          const signed1 = await verifyEdgePayload(env, step1Token);
+          step1Valid = Boolean(signed1 && signed1.kind === 'step1' && typeof signed1.exp === 'number' && Date.now() <= signed1.exp);
+        }
       } else {
         step1Valid = verifyAdminPassword(submitted1, expected1);
       }
       if (!step1Valid || !verifyAdminPassword(submitted2, expected2)) {
         return jsonResponse({ ok: false, error: 'UNAUTHORIZED' }, 401);
       }
-      const adminToken = randomHex(24);
-      memAdminTokens.set(adminToken, Date.now() + 3600_000);
+      const exp = Date.now() + 4 * 3600_000;
+      const adminToken = await signEdgePayload(env, { kind: 'admin', n: randomHex(10), exp });
+      memAdminTokens.set(adminToken, exp);
+      const db = await loadWorkerDb(env);
+      db.adminTokens = db.adminTokens || {};
+      db.adminTokens[adminToken] = exp;
+      await saveWorkerDb(env, db);
       return jsonResponse({ ok: true, adminToken }, 200);
     }
 
     if (p.startsWith('/api/admin/')) {
       const token = extractBearerHeader(request);
-      const exp = memAdminTokens.get(token);
-      if (!exp || Date.now() > exp) {
+      const db = await loadWorkerDb(env);
+      const now = Date.now();
+      let adminValid = false;
+      const memExp = memAdminTokens.get(token);
+      if (memExp && now <= memExp) {
+        adminValid = true;
+      } else if (db.adminTokens?.[token] && now <= db.adminTokens[token]) {
+        memAdminTokens.set(token, db.adminTokens[token]);
+        adminValid = true;
+      } else {
+        const signedAdmin = await verifyEdgePayload(env, token);
+        adminValid = Boolean(signedAdmin && signedAdmin.kind === 'admin' && typeof signedAdmin.exp === 'number' && now <= signedAdmin.exp);
+      }
+      if (!adminValid) {
         return jsonResponse({ ok: false, message: 'נדרשת גישת מנהל.' }, 401);
       }
-      const db = await loadWorkerDb(env);
       if (p === '/api/admin/overview' && request.method === 'GET') {
         return jsonResponse(buildAdminOverviewEdge(db));
       }
@@ -788,6 +1032,8 @@ export default {
         const id = p.replace('/api/admin/users/', '');
         db.users = db.users.filter((u) => u.id !== id);
         db.sessions = db.sessions.filter((s) => s.userId !== id);
+        db.deletedUserIds = db.deletedUserIds || [];
+        if (!db.deletedUserIds.includes(id)) db.deletedUserIds.push(id);
         await saveWorkerDb(env, db);
         return jsonResponse({ ok: true, overview: buildAdminOverviewEdge(db) });
       }

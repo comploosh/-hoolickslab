@@ -53,9 +53,84 @@ const TOOL_SHORTCUTS: Record<string, ToolId> = {
   Numpad4: 'vortex',
 };
 
+const AUTH_SESSION_STORAGE_KEY = 'holik_auth_session_v2';
+
+interface StoredAuthSession {
+  user: SiteUser;
+  userToken: string;
+  userSeal: string | null;
+}
+
+function loadStoredAuthSession(): StoredAuthSession | null {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return null;
+    const raw = window.localStorage.getItem(AUTH_SESSION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<StoredAuthSession> | null;
+    if (
+      !parsed ||
+      typeof parsed !== 'object' ||
+      typeof parsed.userToken !== 'string' ||
+      !parsed.userToken ||
+      !parsed.user ||
+      typeof parsed.user.id !== 'string' ||
+      typeof parsed.user.username !== 'string'
+    ) {
+      return null;
+    }
+    const safeUser: SiteUser = {
+      id: parsed.user.id,
+      username: parsed.user.username,
+      createdAt: typeof parsed.user.createdAt === 'string' ? parsed.user.createdAt : new Date().toISOString(),
+      klonks: Math.max(0, Number(parsed.user.klonks) || 0),
+      unlockedHolikIds: Array.isArray(parsed.user.unlockedHolikIds) && parsed.user.unlockedHolikIds.length > 0
+        ? parsed.user.unlockedHolikIds
+        : [STARTER_HOLIKS[0].id],
+      activeHolikId:
+        typeof parsed.user.activeHolikId === 'string' && parsed.user.activeHolikId
+          ? parsed.user.activeHolikId
+          : STARTER_HOLIKS[0].id,
+      totalLogins: Math.max(1, Number(parsed.user.totalLogins) || 1),
+      lastLoginAt: typeof parsed.user.lastLoginAt === 'string' ? parsed.user.lastLoginAt : null,
+    };
+    return {
+      user: safeUser,
+      userToken: parsed.userToken,
+      userSeal: typeof parsed.userSeal === 'string' && parsed.userSeal ? parsed.userSeal : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function saveStoredAuthSession(session: StoredAuthSession | null): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    if (!session) {
+      window.localStorage.removeItem(AUTH_SESSION_STORAGE_KEY);
+      return;
+    }
+    window.localStorage.setItem(AUTH_SESSION_STORAGE_KEY, JSON.stringify(session));
+  } catch {
+    // Ignore storage quota or private browsing write failures
+  }
+}
+
 export default function App() {
-  const [currentUser, setCurrentUser] = useState<SiteUser | null>(null);
-  const [userToken, setUserToken] = useState<string | null>(null);
+  const initialSessionRef = useRef<StoredAuthSession | null | undefined>(undefined);
+  if (initialSessionRef.current === undefined) {
+    initialSessionRef.current = loadStoredAuthSession();
+  }
+  const [currentUser, setCurrentUser] = useState<SiteUser | null>(
+    () => initialSessionRef.current?.user ?? null
+  );
+  const [userToken, setUserToken] = useState<string | null>(
+    () => initialSessionRef.current?.userToken ?? null
+  );
+  const [userSeal, setUserSeal] = useState<string | null>(
+    () => initialSessionRef.current?.userSeal ?? null
+  );
+  const authEpochRef = useRef(0);
 
   const [activeTab, setActiveTab] = useState<TabId>('sandbox');
   const [tool, setTool] = useState<ToolId>('spawn');
@@ -159,50 +234,77 @@ export default function App() {
     void fetchPublicContent();
   }, [fetchPublicContent]);
 
-  // Session heartbeat + close-tab beacon for accurate session duration tracking
+  // Persist authenticated session cleanly in localStorage so reloads or tab restores never drop user
+  useEffect(() => {
+    if (currentUser && userToken) {
+      saveStoredAuthSession({ user: currentUser, userToken, userSeal });
+    } else {
+      saveStoredAuthSession(null);
+    }
+  }, [currentUser, userToken, userSeal]);
+
+  // Session heartbeat for online presence & duration tracking (never logs user out on transient errors/restarts)
   useEffect(() => {
     if (!userToken) return;
-    const heartbeat = setInterval(() => {
+    const epoch = authEpochRef.current;
+
+    const sendHeartbeat = () => {
+      const headers: Record<string, string> = {
+        Authorization: `Bearer ${userToken}`,
+      };
+      if (userSeal) {
+        headers['X-Holik-User-Seal'] = userSeal;
+      }
       void fetch('/api/auth/heartbeat', {
         method: 'POST',
-        headers: { Authorization: `Bearer ${userToken}` },
+        headers,
       })
-        .then((res) => {
-          if (res.status === 401) {
+        .then(async (res) => {
+          if (authEpochRef.current !== epoch) return;
+          const data = (await res.json().catch(() => null)) as {
+            ok?: boolean;
+            reason?: string;
+            user?: SiteUser;
+            userSeal?: string;
+          } | null;
+          if (res.status === 401 && data?.reason === 'USER_DELETED') {
+            authEpochRef.current += 1;
             setCurrentUser(null);
             setUserToken(null);
+            setUserSeal(null);
+            return;
+          }
+          if (res.ok && data?.ok && data.user) {
+            setCurrentUser(data.user);
+            if (typeof data.userSeal === 'string' && data.userSeal) {
+              setUserSeal(data.userSeal);
+            }
           }
         })
         .catch(() => {
-          // Ignore transient network drops
+          // Ignore transient network drops — keep user logged in
         });
-    }, 15000);
-
-    const onPageHide = () => {
-      if (typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
-        const blob = new Blob([JSON.stringify({ token: userToken })], {
-          type: 'application/json',
-        });
-        navigator.sendBeacon('/api/auth/logout', blob);
-      }
     };
 
-    window.addEventListener('pagehide', onPageHide);
+    sendHeartbeat();
+    const heartbeat = setInterval(sendHeartbeat, 20000);
     return () => {
       clearInterval(heartbeat);
-      window.removeEventListener('pagehide', onPageHide);
     };
-  }, [userToken]);
+  }, [userToken, userSeal]);
 
   const handleLogout = useCallback(() => {
+    authEpochRef.current += 1;
     if (userToken) {
       void fetch('/api/auth/logout', {
         method: 'POST',
         headers: { Authorization: `Bearer ${userToken}` },
       }).catch(() => {});
     }
+    saveStoredAuthSession(null);
     setCurrentUser(null);
     setUserToken(null);
+    setUserSeal(null);
     setIsChestOpen(false);
     setIsShopOpen(false);
     setAdminToken(null);
@@ -214,46 +316,59 @@ export default function App() {
   const handleEarnStageKlonks = useCallback(
     async (gameId: HolikGameId, clearedLevel: number) => {
       if (!userToken) return;
+      const epoch = authEpochRef.current;
       try {
+        const headers: Record<string, string> = {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${userToken}`,
+        };
+        if (userSeal) headers['X-Holik-User-Seal'] = userSeal;
         const res = await fetch('/api/user/reward', {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${userToken}`,
-          },
+          headers,
           body: JSON.stringify({ gameId, clearedLevel }),
         });
-        if (!res.ok) return;
-        const data = (await res.json()) as { ok?: boolean; user?: SiteUser };
+        if (!res.ok || authEpochRef.current !== epoch) return;
+        const data = (await res.json()) as { ok?: boolean; user?: SiteUser; userSeal?: string };
         if (data.ok && data.user) {
           setCurrentUser(data.user);
+          if (typeof data.userSeal === 'string' && data.userSeal) {
+            setUserSeal(data.userSeal);
+          }
         }
       } catch {
         // Ignore transient network errors
       }
     },
-    [userToken]
+    [userToken, userSeal]
   );
 
   const handleBuyHolik = useCallback(
     async (holikId: string): Promise<{ ok: boolean; message?: string }> => {
       if (!userToken) return { ok: false, message: 'נדרשת התחברות.' };
+      const epoch = authEpochRef.current;
       try {
+        const headers: Record<string, string> = {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${userToken}`,
+        };
+        if (userSeal) headers['X-Holik-User-Seal'] = userSeal;
         const res = await fetch('/api/user/buy-holik', {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${userToken}`,
-          },
+          headers,
           body: JSON.stringify({ holikId }),
         });
         const data = (await res.json()) as {
           ok?: boolean;
           user?: SiteUser;
+          userSeal?: string;
           message?: string;
         };
-        if (res.ok && data.ok && data.user) {
+        if (res.ok && data.ok && data.user && authEpochRef.current === epoch) {
           setCurrentUser(data.user);
+          if (typeof data.userSeal === 'string' && data.userSeal) {
+            setUserSeal(data.userSeal);
+          }
           return { ok: true };
         }
         return { ok: false, message: data.message || 'הרכישה נכשלה.' };
@@ -261,31 +376,37 @@ export default function App() {
         return { ok: false, message: 'תקלת תקשורת עם השרת.' };
       }
     },
-    [userToken]
+    [userToken, userSeal]
   );
 
   const handleEquipHolik = useCallback(
     async (holikId: string) => {
       if (!userToken) return;
+      const epoch = authEpochRef.current;
       try {
+        const headers: Record<string, string> = {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${userToken}`,
+        };
+        if (userSeal) headers['X-Holik-User-Seal'] = userSeal;
         const res = await fetch('/api/user/equip-holik', {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${userToken}`,
-          },
+          headers,
           body: JSON.stringify({ holikId }),
         });
-        const data = (await res.json()) as { ok?: boolean; user?: SiteUser };
-        if (res.ok && data.ok && data.user) {
+        const data = (await res.json()) as { ok?: boolean; user?: SiteUser; userSeal?: string };
+        if (res.ok && data.ok && data.user && authEpochRef.current === epoch) {
           setCurrentUser(data.user);
+          if (typeof data.userSeal === 'string' && data.userSeal) {
+            setUserSeal(data.userSeal);
+          }
           playTone(660, 0.08, 'triangle', 0.06);
         }
       } catch {
         // Ignore transient network errors
       }
     },
-    [userToken]
+    [userToken, userSeal]
   );
 
   const syncParticleSnapshot = useCallback(() => {
@@ -714,9 +835,13 @@ export default function App() {
   if (!currentUser || !userToken) {
     return (
       <AuthGateScreen
-        onAuthenticated={(user, token) => {
+        onAuthenticated={(user, token, seal) => {
+          authEpochRef.current += 1;
+          const nextSeal = seal ?? null;
+          saveStoredAuthSession({ user, userToken: token, userSeal: nextSeal });
           setCurrentUser(user);
           setUserToken(token);
+          setUserSeal(nextSeal);
           playTone(620, 0.1, 'triangle', 0.07);
         }}
       />
