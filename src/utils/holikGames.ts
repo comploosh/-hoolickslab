@@ -1,4 +1,6 @@
-export type HolikGameId = 'portal' | 'catcher' | 'slingshot';
+import type { HolikGameId } from '../types/holik';
+
+export type { HolikGameId };
 export type HolikGameMode = 'classic' | 'daily';
 
 export interface GameRunRecord {
@@ -28,14 +30,27 @@ export interface GameCatalogItem {
   badgeText: string;
   instructions: string;
   controlsHint: string;
+  accentHex: string;
+  isExtra?: boolean;
 }
 
-export const HOLIK_GAMES_STORAGE_KEY = 'holik_games_leaderboard_v1';
-export const HOLIK_DAILY_STORAGE_KEY = 'holik_games_daily_v1';
+export const HOLIK_GAMES_STORAGE_KEY = 'holik_games_leaderboard_v2';
+export const HOLIK_DAILY_STORAGE_KEY = 'holik_games_daily_v2';
 export const HOLIK_PLAYER_NAME_KEY = 'holik_player_name_v1';
 export const DEFAULT_SITE_URL = 'https://hoolickslab.comploo-sh.workers.dev/';
 
 export const GAME_CATALOG: GameCatalogItem[] = [
+  // 15 Main Games (displayed in the rounded-square grid)
+  {
+    id: 'minecraft',
+    title: 'מיינקראפט חוליקים',
+    subtitle: 'כרה עפרות, בנה מבנים ושרוד בעולם קוביות שכולו חוליקים',
+    badgeText: 'בנייה והישרדות · חוליקים',
+    instructions:
+      'זוזו בעולם הקוביות עם הדמות של החוליק שלכם, כרו עץ, אבן, זהב ויהלומים, בנו מחסה והשלימו משימות שלב לקבלת קלונקים.',
+    controlsHint: 'WASD / חצים לתנועה · קליק שמאלי לכרייה · קליק ימני או החלפת מצב לבנייה · 1–7 סרגל',
+    accentHex: '#22c55e',
+  },
   {
     id: 'portal',
     title: 'שער החוליקים',
@@ -44,6 +59,7 @@ export const GAME_CATALOG: GameCatalogItem[] = [
     instructions:
       'גררו על הבמה כדי למתוח מגני אנרגיה מחזירי חלקיקים. כוונו את זרם החוליקים אל שער הזהב והימנעו ממערבולות אדומות.',
     controlsHint: 'גרירת עכבר/מגע מותחת מחזיר אנרגיה (עד 4 פעילים בו־זמנית)',
+    accentHex: '#f59e0b',
   },
   {
     id: 'catcher',
@@ -51,8 +67,9 @@ export const GAME_CATALOG: GameCatalogItem[] = [
     subtitle: 'תפוס חוליקים נדירים בסל המגנטי ובנה רצפי ניקוד מהירים',
     badgeText: 'רפלקסים וזריזות',
     instructions:
-      'הזיזו את הסל המגנטי בתחתית הבמה כדי ללכוד חוליקי זהב, סייבר וקשת מיוחדים — והתחמקו מפצצות הרשת הכהות.',
-    controlsHint: 'הזזת עכבר/אצבע על הבמה או מקשי חצים / A-D במקלדת',
+      'הזיזו את הסל המגנטי בתחתית הבמה כדי ללכוד חוליקים נופלים — והתחמקו מפצצות הרשת הכהות.',
+    controlsHint: 'הזזת עכבר/אצבע על הבמה או מקשי חצים / A-D',
+    accentHex: '#06b6d4',
   },
   {
     id: 'slingshot',
@@ -60,19 +77,160 @@ export const GAME_CATALOG: GameCatalogItem[] = [
     subtitle: 'מתח, כוון מסלול בליסטי ופוצץ מטרות קריסטל בפיזיקה אמיתית',
     badgeText: 'דיוק וקליעה למטרה',
     instructions:
-      'משכו את החוליק אחורה מהקלע, בדקו את קו המסלול המנוקד ושחררו לפגיעה בקריסטלים ובקופסאות בונוס. פגיעה רצופה מעניקה כדורים נוספים.',
+      'משכו את החוליק אחורה מהקלע ושחררו לפגיעה בקריסטלים ובקופסאות בונוס.',
     controlsHint: 'לחיצה ומשיכה אחורה באזור הקלע ושחרור לשיגור',
+    accentHex: '#a855f7',
+  },
+  {
+    id: 'snake',
+    title: 'נחש החוליקים',
+    subtitle: 'אסוף חוליקי אנרגיה צבעוניים והגדל את השיירה מבלי להתנגש',
+    badgeText: 'קלאסיקת ארקייד',
+    instructions: 'נווטו את נחש החוליקים ברשת ואספו אורבי קלונקים כדי לעבור שלבים.',
+    controlsHint: 'חצים / WASD או כפתורי כיוון על המסך',
+    accentHex: '#10b981',
+  },
+  {
+    id: 'breakout',
+    title: 'שובר הבלוקים',
+    subtitle: 'הדוף חוליק קופצני ושבור קירות פיקסלים צבעוניים',
+    badgeText: 'פיזיקת מחבט',
+    instructions: 'הניעו את המחבט והשמידו את כל הבלוקים בזירה לפני שהחוליק נופל.',
+    controlsHint: 'הזזת עכבר/מגע או מקשי שמאלה/ימינה',
+    accentHex: '#3b82f6',
+  },
+  {
+    id: 'space',
+    title: 'מגיני הגלקסיה',
+    subtitle: 'הגן על מושבת החוליקים מפלישת ספינות הפיקסל האפל',
+    badgeText: 'יריות חלל',
+    instructions: 'זוזו ימינה ושמאלה וירו קרני אור כדי לעצור גלי אויבים.',
+    controlsHint: 'עכבר/מגע או חצים וירי אוטומטי/רווח',
+    accentHex: '#6366f1',
+  },
+  {
+    id: 'flappy',
+    title: 'מעוף החוליק',
+    subtitle: 'קפוץ בין עמודי לייזר זוהרים ושמור על גובה מושלם',
+    badgeText: 'קצב ותזמון',
+    instructions: 'לחצו כדי להניף כנפיים ולחלוף דרך הפתחים שבין המכשולים.',
+    controlsHint: 'קליק / נגיעה / רווח לקפיצה',
+    accentHex: '#38bdf8',
+  },
+  {
+    id: 'dodge',
+    title: 'סופת המטאורים',
+    subtitle: 'תמרן עם החוליק שלך והתחמק ממטר מטאורים בוערים',
+    badgeText: 'הישרדות',
+    instructions: 'התחמקו מכל המטאורים ושרדו את מד ההישרדות כדי לסיים שלב.',
+    controlsHint: 'עכבר/מגע או חצים / WASD',
+    accentHex: '#f43f5e',
+  },
+  {
+    id: 'memory',
+    title: 'זיכרון חוליקים',
+    subtitle: 'חשוף זוגות תואמים של חוליקים נדירים במינימום מהלכים',
+    badgeText: 'חשיבה וזיכרון',
+    instructions: 'הפכו קלפים ומצאו את כל הזוגות התואמים של חוליקי המעבדה.',
+    controlsHint: 'לחיצה על הקלפים לחשיפה',
+    accentHex: '#ec4899',
+  },
+  {
+    id: 'whack',
+    title: 'תפוס ת׳חוליק',
+    subtitle: 'הקלק במהירות על חוליקי הזהב המציצים מהמכתשים',
+    badgeText: 'מהירות תגובה',
+    instructions: 'לחצו על חוליקי הזהב לפני שייעלמו והיזהרו מפיקסלים כהים.',
+    controlsHint: 'קליק/נגיעה על חוליק זהב כשהוא מציץ',
+    accentHex: '#eab308',
+  },
+  {
+    id: 'platformer',
+    title: 'קפיצת המגדלים',
+    subtitle: 'טפס גבוה על פלטפורמות מרחפות ואסוף כוכבי חוליק',
+    badgeText: 'פלטפורמה',
+    instructions: 'קפצו ממדרגה למדרגה והגיעו לשער העליון בכל שלב.',
+    controlsHint: 'חצים שמאלה/ימינה או קליק לצד שמאל/ימין',
+    accentHex: '#14b8a6',
+  },
+  {
+    id: 'maze',
+    title: 'מבוך הפיקסל',
+    subtitle: 'נווט את החוליק שלך דרך מסדרונות המבוך עד לפורטל היציאה',
+    badgeText: 'ניווט ומבוכים',
+    instructions: 'מצאו את הדרך הקצרה אל שער היציאה הירוק במבוך.',
+    controlsHint: 'חצים / WASD או כפתורי כיוון',
+    accentHex: '#8b5cf6',
+  },
+  {
+    id: 'tower',
+    title: 'מגדל הקוביות',
+    subtitle: 'הנח קומות מדויקות זו על גבי זו ובנה גורד שחקים חוליקי',
+    badgeText: 'דיוק ושיווי משקל',
+    instructions: 'לחצו ברגע שהפלטפורמה הנעה מיושרת בדיוק מעל המגדל.',
+    controlsHint: 'קליק / רווח לעצירת הקומה',
+    accentHex: '#f97316',
+  },
+  {
+    id: 'survivor',
+    title: 'שורד הזירה',
+    subtitle: 'הדוף נחילי צללים המתקרבים מכל עבר בשדה הקרב',
+    badgeText: 'אקשן 360°',
+    instructions: 'שמרו מרחק מהצללים בזמן שהחוליק שלכם משגר פולסי אור אוטומטיים.',
+    controlsHint: 'עכבר/מגע או WASD לתנועה',
+    accentHex: '#e11d48',
+  },
+
+  // 4 Extra Games (displayed in the corner "עוד משחקים" drawer/section)
+  {
+    id: 'simon',
+    title: 'סימון הזוהר',
+    subtitle: 'חזור על רצף הצלילים והאורות של ארבעת גבישי החוליק',
+    badgeText: 'זיכרון מוזיקלי',
+    instructions: 'צפו ברצף הצבעים המהבהב ולחצו עליהם בדיוק באותו סדר.',
+    controlsHint: 'לחיצה על ארבעת הגבישים הזוהרים לפי הסדר',
+    accentHex: '#0ea5e9',
+    isExtra: true,
+  },
+  {
+    id: 'math',
+    title: 'מרוץ החשבון',
+    subtitle: 'פתור תרגילי אנרגיה מהירים לפני שהשעון נגמר',
+    badgeText: 'זריזות מחשבה',
+    instructions: 'בחרו את התשובה הנכונה למשוואת החוליקים כדי להאיץ לשלב הבא.',
+    controlsHint: 'קליק על התשובה הנכונה מבין 4 האפשרויות',
+    accentHex: '#84cc16',
+    isExtra: true,
+  },
+  {
+    id: 'clicker',
+    title: 'אימפריית הקליקים',
+    subtitle: 'לחץ על הליבה והפעל שדרוגים אוטומטיים להשלמת שלבים',
+    badgeText: 'שדרוגים ומהירות',
+    instructions: 'מלאו את מד האנרגיה של השלב בעזרת לחיצות ושדרוגי הכפלה.',
+    controlsHint: 'קליקים מהירים על החוליק המרכזי',
+    accentHex: '#fbbf24',
+    isExtra: true,
+  },
+  {
+    id: 'dino',
+    title: 'ריצת החוליק',
+    subtitle: 'רוץ על קו החול וקפוץ מעל קקטוסי קריסטל מדבריים',
+    badgeText: 'ריצה אינסופית',
+    instructions: 'קפצו בזמן מעל המכשולים והגיעו ליעד המרחק של כל שלב.',
+    controlsHint: 'קליק / נגיעה / רווח / חץ למעלה לקפיצה',
+    accentHex: '#f59e0b',
+    isExtra: true,
   },
 ];
+
+export const MAIN_15_GAMES = GAME_CATALOG.filter((g) => !g.isExtra);
+export const EXTRA_4_GAMES = GAME_CATALOG.filter((g) => Boolean(g.isExtra));
 
 export function getDailyChallengeDateKey(now: Date = new Date()): string {
   return now.toISOString().slice(0, 10);
 }
 
-/**
- * Deterministic Mulberry32 PRNG seeded from FNV-1a hash of the input string.
- * Guarantees identical obstacle layouts for all players on the same calendar date.
- */
 export function createSeededRng(seedStr: string): () => number {
   let h = 0x811c9dc5;
   for (let i = 0; i < seedStr.length; i++) {
@@ -227,11 +385,11 @@ export function generateSlingshotLayout(
 }
 
 export function createEmptyLeaderboard(): HolikGamesLeaderboard {
-  return {
-    portal: { bestScore: 0, gamesPlayed: 0, topRuns: [] },
-    catcher: { bestScore: 0, gamesPlayed: 0, topRuns: [] },
-    slingshot: { bestScore: 0, gamesPlayed: 0, topRuns: [] },
-  };
+  const board: Partial<HolikGamesLeaderboard> = {};
+  for (const g of GAME_CATALOG) {
+    board[g.id] = { bestScore: 0, gamesPlayed: 0, topRuns: [] };
+  }
+  return board as HolikGamesLeaderboard;
 }
 
 export function sanitizeLeaderboard(raw: unknown): HolikGamesLeaderboard {
@@ -239,7 +397,8 @@ export function sanitizeLeaderboard(raw: unknown): HolikGamesLeaderboard {
   if (!raw || typeof raw !== 'object') return base;
   const obj = raw as Record<string, unknown>;
 
-  for (const id of ['portal', 'catcher', 'slingshot'] as const) {
+  for (const g of GAME_CATALOG) {
+    const id = g.id;
     const entry = obj[id];
     if (!entry || typeof entry !== 'object') continue;
     const rec = entry as Record<string, unknown>;

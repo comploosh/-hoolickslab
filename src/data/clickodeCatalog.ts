@@ -4,25 +4,7 @@ import type {
   ClickodeTemplate,
   IfActionId,
   IfConditionId,
-  PaletteId,
 } from '../types/holik';
-
-export const PALETTES: Record<PaletteId, string[]> = {
-  sand: ['#fde68a', '#fbbf24', '#f59e0b', '#fb923c', '#f97316'],
-  cyber: ['#22d3ee', '#818cf8', '#e879f9', '#f472b6', '#38bdf8'],
-  ocean: ['#7dd3fc', '#38bdf8', '#3b82f6', '#6366f1', '#a5f3fc'],
-  sunset: ['#fda4af', '#fb7185', '#f97316', '#facc15', '#c084fc'],
-  rainbow: ['#34d399', '#fbbf24', '#f472b6', '#60a5fa', '#a78bfa'],
-};
-
-export const PALETTE_LABELS: Record<PaletteId, string> = {
-  sand: 'חול זהב',
-  cyber: 'ניאון סייבר',
-  ocean: 'אוקיינוס',
-  sunset: 'שקיעה',
-  rainbow: 'קשת',
-};
-
 
 export const TRAIL_LABELS: Record<number, string> = {
   1: 'קצר',
@@ -220,14 +202,6 @@ export const COMMAND_CATALOG: Record<ClickodeCommandId, CommandMeta> = {
     btnColor: 'bg-lime-500/15 border-lime-500/30 text-lime-300 hover:bg-lime-500/25',
     icon: '🔁',
   },
-  palette: {
-    category: 'style',
-    shortLabel: '+ החלף צבעים',
-    label: 'החלף פלטת צבעים',
-    color: 'border-emerald-500/40 bg-emerald-500/10 text-emerald-200',
-    btnColor: 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/25',
-    icon: '🎨',
-  },
   toggleEyes: {
     category: 'style',
     shortLabel: '+ החלף עיניים',
@@ -278,7 +252,6 @@ export const IF_ACTIONS: { id: IfActionId; label: string }[] = [
   { id: 'gather', label: 'אסוף למרכז' },
   { id: 'delete20', label: 'מחק 20 חוליקים' },
   { id: 'spawn30', label: 'צור 30 חוליקים' },
-  { id: 'palette', label: 'החלף צבעים' },
   { id: 'flipG', label: 'הפוך כבידה' },
   { id: 'setG0', label: 'אפס כבידה' },
   { id: 'clearAll', label: 'נקה במה' },
@@ -306,10 +279,9 @@ export const CLICKODE_TEMPLATES: ClickodeTemplate[] = [
   {
     id: 'neon-fountain',
     name: 'מזרקת ניאון קצבית',
-    description: 'מייצרת נחיל חדש, משנה צבעים ודוחפת בזינוק מוסיקלי',
+    description: 'מייצרת נחיל חדש, מדגישה שובל ודוחפת בזינוק מוסיקלי',
     program: [
       { cmd: 'setG', num: 0.16 },
-      { cmd: 'palette' },
       { cmd: 'setTrail', num: 5 },
       { cmd: 'rainN', num: 50 },
       { cmd: 'playNote', num: 523 },

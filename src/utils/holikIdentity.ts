@@ -237,7 +237,6 @@ export function sanitizeClickodeProgram(raw: unknown): ClickodeBlock[] | null {
     'wait',
     'ifThen',
     'repeatPrev',
-    'palette',
     'toggleEyes',
     'setTrail',
     'playNote',

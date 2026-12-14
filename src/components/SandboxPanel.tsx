@@ -1,10 +1,15 @@
 import React from 'react';
-import { PALETTE_LABELS, TRAIL_LABELS } from '../data/clickodeCatalog';
-import type { PaletteId } from '../types/holik';
+import { TRAIL_LABELS } from '../data/clickodeCatalog';
+import type { HolikDef } from '../types/holik';
+import { formatKlonks } from '../utils/holikEconomy';
+import { HolikAvatar } from './HolikAvatar';
 
 interface SandboxPanelProps {
-  palette: PaletteId;
-  onChangePalette: (p: PaletteId) => void;
+  activeHolik: HolikDef;
+  unlockedCount: number;
+  klonks: number;
+  onOpenChest: () => void;
+  onOpenShop: () => void;
   gravity: number;
   onChangeGravity: (val: number) => void;
   size: number;
@@ -19,17 +24,12 @@ interface SandboxPanelProps {
   onToggleZeroG: () => void;
 }
 
-const PALETTE_SWATCHES: { id: PaletteId; gradient: string }[] = [
-  { id: 'sand', gradient: 'from-amber-300 to-orange-500' },
-  { id: 'cyber', gradient: 'from-cyan-400 to-fuchsia-500' },
-  { id: 'ocean', gradient: 'from-sky-300 to-indigo-600' },
-  { id: 'sunset', gradient: 'from-rose-400 to-amber-500' },
-  { id: 'rainbow', gradient: 'from-emerald-400 via-amber-400 to-pink-500' },
-];
-
 export const SandboxPanel: React.FC<SandboxPanelProps> = ({
-  palette,
-  onChangePalette,
+  activeHolik,
+  unlockedCount,
+  klonks,
+  onOpenChest,
+  onOpenShop,
   gravity,
   onChangeGravity,
   size,
@@ -57,30 +57,40 @@ export const SandboxPanel: React.FC<SandboxPanelProps> = ({
         </button>
       </div>
 
-      {/* Color Palette */}
-      <div>
-        <div className="flex items-center justify-between text-xs font-semibold text-slate-400 mb-2">
-          <span>פלטת צבעים</span>
-          <span className="text-amber-300">{PALETTE_LABELS[palette]}</span>
+      {/* Equipped Holik + Chest & Shop Buttons (replaces Color Palettes completely) */}
+      <div className="p-3.5 rounded-2xl bg-slate-950/75 border border-slate-800 space-y-3">
+        <div className="flex items-center gap-3">
+          <HolikAvatar holik={activeHolik} size={46} />
+          <div className="min-w-0 flex-1">
+            <div className="text-[11px] text-slate-400">החוליק הפעיל על הבמה</div>
+            <div data-testid="active-holik-name" className="text-sm font-extrabold text-amber-300 truncate">
+              {activeHolik.name}
+            </div>
+            <div className="text-[11px] text-slate-400 truncate">
+              {activeHolik.isStarter
+                ? 'חוליק פתיחה חינמי'
+                : `מועיל ב-${activeHolik.abilities.length} משחקים`}
+            </div>
+          </div>
         </div>
-        <div className="grid grid-cols-5 gap-2">
-          {PALETTE_SWATCHES.map((sw) => {
-            const active = palette === sw.id;
-            return (
-              <button
-                key={sw.id}
-                type="button"
-                aria-label={`פלטת ${PALETTE_LABELS[sw.id]}`}
-                title={PALETTE_LABELS[sw.id]}
-                onClick={() => onChangePalette(sw.id)}
-                className={`h-9 rounded-xl border-2 bg-gradient-to-br ${sw.gradient} transition cursor-pointer ${
-                  active
-                    ? 'border-white ring-2 ring-amber-400/60 scale-105 shadow-md'
-                    : 'border-slate-900/60 opacity-85 hover:opacity-100'
-                }`}
-              />
-            );
-          })}
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <button
+            id="btn-open-holik-chest"
+            type="button"
+            onClick={onOpenChest}
+            className="px-3 py-2.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/50 text-amber-200 text-xs font-extrabold transition cursor-pointer text-center"
+          >
+            📦 תיבת החוליקים שלך ({unlockedCount})
+          </button>
+          <button
+            id="btn-open-holik-shop"
+            type="button"
+            onClick={onOpenShop}
+            className="px-3 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-extrabold transition cursor-pointer text-center"
+          >
+            🛒 חנות חוליקים ({formatKlonks(klonks)})
+          </button>
         </div>
       </div>
 

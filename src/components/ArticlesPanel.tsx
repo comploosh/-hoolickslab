@@ -1,7 +1,6 @@
-import type { User } from 'firebase/auth';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ACADEMIC_ARTICLES, LECTURE_QUOTES } from '../data/articles';
-import type { AcademicArticle } from '../types/holik';
+import type { AcademicArticle, CustomArticleRecord } from '../types/holik';
 import {
   appendArticleToGoogleDoc,
   createHolikArticlesDoc,
@@ -22,6 +21,7 @@ import {
   googleSignIn,
   initAuth,
   logout,
+  type WorkspaceUser,
 } from '../utils/workspaceAuth';
 import { GoogleSignInButton } from './GoogleSignInButton';
 
@@ -59,12 +59,14 @@ interface ArticlesPanelProps {
   isDocsUnlocked?: boolean;
   subtab?: ArticlesSubtab;
   onChangeSubtab?: (tab: ArticlesSubtab) => void;
+  customArticles?: CustomArticleRecord[];
 }
 
 export const ArticlesPanel: React.FC<ArticlesPanelProps> = ({
   isDocsUnlocked = false,
   subtab: controlledSubtab,
   onChangeSubtab,
+  customArticles = [],
 }) => {
   const [internalSubtab, setInternalSubtab] = useState<ArticlesSubtab>('articles');
   const rawSubtab = controlledSubtab ?? internalSubtab;
@@ -81,7 +83,7 @@ export const ArticlesPanel: React.FC<ArticlesPanelProps> = ({
 
   // Google Workspace Auth & Docs state (access token is kept strictly in memory via workspaceAuth)
   const [needsAuth, setNeedsAuth] = useState<boolean>(true);
-  const [user, setUser] = useState<User | null>(null);
+  const [user, setUser] = useState<WorkspaceUser | null>(null);
   const [isLoggingIn, setIsLoggingIn] = useState<boolean>(false);
 
   const [driveDocs, setDriveDocs] = useState<DriveDocSummary[]>([]);
@@ -421,11 +423,9 @@ export const ArticlesPanel: React.FC<ArticlesPanelProps> = ({
   };
 
   const combinedArticles: AcademicArticle[] = useMemo(() => {
-    if (!loadedDoc || loadedDoc.articles.length === 0) {
-      return ACADEMIC_ARTICLES;
-    }
-    return [...loadedDoc.articles, ...ACADEMIC_ARTICLES];
-  }, [loadedDoc]);
+    const docArticles = loadedDoc?.articles ?? [];
+    return [...customArticles, ...docArticles, ...ACADEMIC_ARTICLES];
+  }, [customArticles, loadedDoc]);
 
   const activeArticle =
     combinedArticles.find((a) => a.id === selectedArticleId) || combinedArticles[0];
@@ -498,6 +498,7 @@ export const ArticlesPanel: React.FC<ArticlesPanelProps> = ({
               {combinedArticles.map((art, index) => {
                 const isSelected = art.id === activeArticle.id;
                 const isFromDocs = art.id.startsWith('gdoc-');
+                const isFromAdmin = art.id.startsWith('custom-');
                 return (
                   <button
                     key={art.id}
@@ -513,6 +514,9 @@ export const ArticlesPanel: React.FC<ArticlesPanelProps> = ({
                       <span>
                         מאמר {String(index + 1).padStart(2, '0')} · {art.year} · {art.author}
                       </span>
+                      {isFromAdmin && (
+                        <span className="text-emerald-300 font-semibold">פרסום מנהל</span>
+                      )}
                       {isFromDocs && (
                         <span className="text-sky-300 font-semibold">Google Docs</span>
                       )}

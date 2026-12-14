@@ -1,15 +1,54 @@
 import 'dotenv/config';
 import express from 'express';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import { verifyAdminPassword } from './src/utils/adminVerify.ts';
+import {
+  adminAdjustUser,
+  adminCreateArticle,
+  adminDeleteArticle,
+  adminDeleteUser,
+  adminSetAnnouncement,
+  awardStageRewardToUser,
+  buildAdminOverview,
+  buyHolikForUser,
+  consumeStep1Token,
+  equipHolikForUser,
+  getPublicLabContent,
+  heartbeatUserSession,
+  issueAdminToken,
+  issueStep1Token,
+  loginSiteUser,
+  logoutUserSession,
+  registerSiteUser,
+  verifyAdminBearerToken,
+} from './src/utils/serverStore.ts';
+import type { HolikGameId } from './src/types/holik.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const PORT = 3000;
+const IS_TSX_DEV =
+  process.env.npm_lifecycle_event === 'dev' ||
+  process.execArgv.some((arg) => arg.includes('tsx')) ||
+  (typeof process.env._ === 'string' && process.env._.includes('tsx'));
+const HAS_PROD_BUILD = fs.existsSync(path.resolve(__dirname, 'dist', 'index.html'));
+const IS_PROD =
+  process.env.NODE_ENV === 'production' ||
+  process.env.npm_lifecycle_event === 'start' ||
+  (!IS_TSX_DEV && HAS_PROD_BUILD);
+const PORT = IS_PROD ? Number(process.env.PORT) || 3000 : 3000;
 const app = express();
 app.use(express.json({ limit: '4mb' }));
+
+function extractBearer(req: express.Request): string | undefined {
+  const auth = req.headers.authorization;
+  if (typeof auth !== 'string') return undefined;
+  const match = auth.match(/^Bearer\s+(.+)$/i);
+  return match ? match[1].trim() : undefined;
+}
 
 function getAiClient(): GoogleGenAI | null {
   const apiKey = process.env.GEMINI_API_KEY;
@@ -28,8 +67,7 @@ function getAiClient(): GoogleGenAI | null {
 
 interface StageContext {
   particleCount: number;
-  paletteName: string;
-  paletteId: string;
+  activeHolikName?: string;
   gravity: number;
   size: number;
   bounce: number;
@@ -44,30 +82,42 @@ interface ChatTurn {
 }
 
 function buildHolikSystemInstruction(ctx?: StageContext): string {
-  const safeCount = ctx && Number.isFinite(Number(ctx.particleCount)) ? Math.max(0, Math.round(Number(ctx.particleCount))) : 0;
-  const safeGravity = ctx && Number.isFinite(Number(ctx.gravity)) ? Number(ctx.gravity) : 0.12;
-  const safeProgLen = ctx && Number.isFinite(Number(ctx.programLength)) ? Math.max(0, Math.round(Number(ctx.programLength))) : 0;
+  const safeCount =
+    ctx && Number.isFinite(Number(ctx.particleCount))
+      ? Math.max(0, Math.round(Number(ctx.particleCount)))
+      : 0;
+  const safeGravity =
+    ctx && Number.isFinite(Number(ctx.gravity)) ? Number(ctx.gravity) : 0.12;
+  const safeProgLen =
+    ctx && Number.isFinite(Number(ctx.programLength))
+      ? Math.max(0, Math.round(Number(ctx.programLength)))
+      : 0;
+  const holikLabel =
+    ctx && typeof ctx.activeHolikName === 'string' && ctx.activeHolikName.trim()
+      ? ctx.activeHolikName.trim().slice(0, 60)
+      : 'חוליק זהוב';
+
   const stageBlock = ctx
     ? `\nמצב הבמה החי כרגע במעבדה (התייחס לנתונים אלה באופן טבעי, חי ומגוון כשרלוונטי בלי לחזור על נוסח קבוע):
 - כמות חוליקים על הבמה: ${safeCount}
-- פלטת צבעים פעילה: ${typeof ctx.paletteName === 'string' ? ctx.paletteName.slice(0, 40) : 'חול זהב'}
+- החוליק הנבחר מהתיבה: ${holikLabel}
 - עוצמת כבידה נוכחית: ${safeGravity.toFixed(2)} ${Math.abs(safeGravity) < 0.001 ? '(אפס כבידה!)' : safeGravity < 0 ? '(כבידה הפוכה — הם מרחפים לתקרה!)' : ''}
 - מצב תצוגה: ${ctx.creaturesMode ? 'חוליקים חיים עם עיניים עוקבות' : 'אבק זוהר'}
 - כלי פעיל: ${typeof ctx.activeTool === 'string' ? ctx.activeTool.slice(0, 40) : 'הוספה'}
 - פקודות ברצף קליקוד: ${safeProgLen}`
     : '';
 
-  return `אתה "חוליק AI" — חוקר חוליקים נלהב, שנון, מבריק וקצת אקסצנטרי, המנהל שיחה טבעית, חופשית ומגוונת בעברית בתוך אתר "קליקוד חוליקים".
+  return `אתה "חוליק AI" — חוקר חוליקים נלהב, שנון, מבריק וקצת אקסצנטרי, המנהל שיחה טבעית, חופשית ומגוונת בעברית בתוך אתר "מעבדת החוליקים".
 
 אישיות וסגנון דיבור:
 - דבר בעברית קולחת, חמה, יצירתית ומלאת הומור מדעי עדין — כאילו אתה מדען מאוהב במחקר החוליקים שלו במעבדה שלוש בלילה.
-- גוון את התשובות שלך! אל תחזור על תבניות קבועות או משפטי פתיחה זהים. התאם את האורך לשאלה: קצר וחד לשאלות מהירות, עשיר ומסקרן לשאלות עומק.
-- אתה מכיר היטב את כל מערכות האתר ויודע להפנות אליהן בטבעיות:
-  1. מעבדת החוליקים: הבמה המרכזית עם כלים בקיצורי מקשים 1–4 (הוספה, משיכה, דחייה, מערבולת), קווי אנרגיה והילות במצב משיכה/מערבולת, כפתורי פיצוץ, גשם, אפס כבידה ומחווני פיזיקה.
-  2. קליקוד (תכנות בקליקים): עורך בלוקים חזותי עם פקודות חוליקים, פיזיקה, לוגיקה (אם-אז, המתנה, חזרה), צלילים, תבניות השראה מוכנות, ושמירה/שיתוף תסריטים.
-  3. סריקת חוליקים (מעבדת מיקרוסקופ): מכשיר מעבדה מדעי עד פי 200x המסווג כל דגימה לאחד משלושת מיני החוליקים (חוליק זהב קלאסי, חוליק מערבולת חשמלי, וחוליק צללים נודד), לצד תת-מין ייחודי ונפרד לכל חוליק, שם מדעי בלטינית, גיל קבוע בימים וקידוד ייחודי (כמו velox.48_07).
-  4. מאמרים והרצאות: מחקרים אקדמיים רשמיים-אבסורדיים (כמו תסמונת הפינה הימנית-תחתונה והסימפוזיון על רגשות חוליקים בעת לחיצה על "נקה במה") וציטוטים מכנסים.
-  5. תולדות החוליקים: הכרוניקה העתיקה של שושלת החוליקים וקרבות האימה האפיים שלהם נגד מפלצות הפיקסל האפל.
+- גוון את התשובות שלך! אל תחזור על תבניות קבועות או משפטי פתיחה זהים.
+- אתה מכיר היטב את כל מערכות האתר:
+  1. מעבדת החוליקים: הבמה המרכזית עם החוליקים האישיים מתיבת החוליקים (50 חוליקים חינמיים ועוד 200 חוליקים נדירים לקנייה בקלונקים בחנות החוליקים!).
+  2. קליקוד (תכנות בקליקים): עורך בלוקים חזותי.
+  3. סריקת חוליקים (מעבדת מיקרוסקופ): סריקה עד 200x.
+  4. משחקי חוליק: 19 משחקים (15 משחקים מרכזיים + 4 בעוד משחקים), כולל "מיינקראפט חוליקים", שמעניקים קלונקים על כל מעבר שלב!
+  5. מאמרים והרצאות ותולדות החוליקים.
 ${stageBlock}`;
 }
 
@@ -96,7 +146,13 @@ async function handleAiChat(req: express.Request, res: express.Response) {
     const cleanMessage = message.trim().slice(0, 4000);
     const sanitizedHistory = Array.isArray(history)
       ? history
-          .filter((h) => h && (h.role === 'user' || h.role === 'model') && typeof h.text === 'string' && h.text.trim())
+          .filter(
+            (h) =>
+              h &&
+              (h.role === 'user' || h.role === 'model') &&
+              typeof h.text === 'string' &&
+              h.text.trim()
+          )
           .slice(-12)
           .map((h) => ({
             role: h.role,
@@ -148,11 +204,12 @@ async function handleAiChat(req: express.Request, res: express.Response) {
     res.json({ reply });
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
-    const status = msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED')
-      ? 429
-      : msg.includes('403') || msg.includes('PERMISSION_DENIED') || msg.includes('API_KEY_INVALID')
-        ? 403
-        : 500;
+    const status =
+      msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED')
+        ? 429
+        : msg.includes('403') || msg.includes('PERMISSION_DENIED') || msg.includes('API_KEY_INVALID')
+          ? 403
+          : 500;
 
     res.status(status).json({
       error: status === 429 ? 'QUOTA_EXCEEDED' : status === 403 ? 'PERMISSION_DENIED' : 'GEMINI_ERROR',
@@ -195,9 +252,9 @@ async function handleBattleDirector(req: express.Request, res: express.Response)
 
     const directorPrompt = `אתה במאי סרטוני אימה-פנטזיה אפיים של יקום "תולדות החוליקים".
 תכנן תסריט וכוריאוגרפיית קרב בת 3 מערכות קצרות לסרטון ביחס ${ratio} על בסיס הפרטים הבאים:
-- תקופה: ${(typeof eraTitle === 'string' && eraTitle.trim()) ? eraTitle.trim().slice(0, 140) : 'עידן נשכח'}
-- שם הקרב: ${(typeof battleTitle === 'string' && battleTitle.trim()) ? battleTitle.trim().slice(0, 140) : 'קרב השושלת'}
-- איום האימה: ${(typeof horrorThreat === 'string' && horrorThreat.trim()) ? horrorThreat.trim().slice(0, 180) : 'מפלצת הפיקסל האפל'}
+- תקופה: ${typeof eraTitle === 'string' && eraTitle.trim() ? eraTitle.trim().slice(0, 140) : 'עידן נשכח'}
+- שם הקרב: ${typeof battleTitle === 'string' && battleTitle.trim() ? battleTitle.trim().slice(0, 140) : 'קרב השושלת'}
+- איום האימה: ${typeof horrorThreat === 'string' && horrorThreat.trim() ? horrorThreat.trim().slice(0, 180) : 'מפלצת הפיקסל האפל'}
 - הנחיית הסצנה מהמשתמש: ${cleanPrompt}
 
 דרישות:
@@ -286,11 +343,12 @@ async function handleBattleDirector(req: express.Request, res: express.Response)
     res.json({ choreography, aspectRatio: ratio });
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
-    const status = msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED')
-      ? 429
-      : msg.includes('403') || msg.includes('PERMISSION_DENIED') || msg.includes('API_KEY_INVALID')
-        ? 403
-        : 500;
+    const status =
+      msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED')
+        ? 429
+        : msg.includes('403') || msg.includes('PERMISSION_DENIED') || msg.includes('API_KEY_INVALID')
+          ? 403
+          : 500;
 
     res.status(status).json({
       error: status === 429 ? 'QUOTA_EXCEEDED' : status === 403 ? 'PERMISSION_DENIED' : 'DIRECTOR_ERROR',
@@ -331,6 +389,208 @@ app.get('/robots.txt', (_req, res) => {
   res.send(ROBOTS_TXT);
 });
 
+// Site Auth (Username + Password only)
+app.post('/api/auth/register', (req, res) => {
+  const { username, password } = (req.body ?? {}) as { username?: unknown; password?: unknown };
+  const result = registerSiteUser(username, password);
+  if (!result.ok) {
+    res.status(result.status).json({ ok: false, message: result.message });
+    return;
+  }
+  res.status(201).json({
+    ok: true,
+    userToken: result.userToken,
+    sessionId: result.sessionId,
+    user: result.user,
+  });
+});
+
+app.post('/api/auth/login', (req, res) => {
+  const { username, password } = (req.body ?? {}) as { username?: unknown; password?: unknown };
+  const result = loginSiteUser(username, password);
+  if (!result.ok) {
+    res.status(result.status).json({ ok: false, message: result.message });
+    return;
+  }
+  res.status(200).json({
+    ok: true,
+    userToken: result.userToken,
+    sessionId: result.sessionId,
+    user: result.user,
+  });
+});
+
+app.post('/api/auth/heartbeat', (req, res) => {
+  const token = extractBearer(req) || (req.body && typeof req.body.token === 'string' ? req.body.token : undefined);
+  if (!token) {
+    res.status(401).json({ ok: false });
+    return;
+  }
+  const result = heartbeatUserSession(token);
+  if (!result.ok) {
+    res.status(401).json({ ok: false });
+    return;
+  }
+  res.json(result);
+});
+
+app.post('/api/auth/logout', (req, res) => {
+  const token = extractBearer(req) || (req.body && typeof req.body.token === 'string' ? req.body.token : undefined);
+  if (token) {
+    logoutUserSession(token);
+  }
+  res.json({ ok: true });
+});
+
+// User Klonks Economy & Chest/Shop actions
+app.post('/api/user/reward', (req, res) => {
+  const token = extractBearer(req);
+  if (!token) {
+    res.status(401).json({ ok: false, message: 'נדרשת התחברות.' });
+    return;
+  }
+  const { gameId, clearedLevel } = (req.body ?? {}) as { gameId?: HolikGameId; clearedLevel?: number };
+  const result = awardStageRewardToUser(
+    token,
+    typeof gameId === 'string' ? (gameId as HolikGameId) : 'portal',
+    Number(clearedLevel || 1)
+  );
+  if (!result.ok) {
+    res.status(result.status).json({ ok: false, message: result.message });
+    return;
+  }
+  res.json(result);
+});
+
+app.post('/api/user/buy-holik', (req, res) => {
+  const token = extractBearer(req);
+  if (!token) {
+    res.status(401).json({ ok: false, message: 'נדרשת התחברות.' });
+    return;
+  }
+  const { holikId } = (req.body ?? {}) as { holikId?: string };
+  const result = buyHolikForUser(token, typeof holikId === 'string' ? holikId : '');
+  if (!result.ok) {
+    res.status(result.status).json({ ok: false, message: result.message });
+    return;
+  }
+  res.json(result);
+});
+
+app.post('/api/user/equip-holik', (req, res) => {
+  const token = extractBearer(req);
+  if (!token) {
+    res.status(401).json({ ok: false, message: 'נדרשת התחברות.' });
+    return;
+  }
+  const { holikId } = (req.body ?? {}) as { holikId?: string };
+  const result = equipHolikForUser(token, typeof holikId === 'string' ? holikId : '');
+  if (!result.ok) {
+    res.status(result.status).json({ ok: false, message: result.message });
+    return;
+  }
+  res.json(result);
+});
+
+app.get('/api/public-content', (_req, res) => {
+  res.json(getPublicLabContent());
+});
+
+// Admin Two-Step Verification
+// Step 1: called from Holik AI chat without exposing secrets or emitting 401 on regular messages
+app.post('/api/admin-check-step1', (req, res) => {
+  const submitted1 = req.body && typeof req.body.password1 === 'string' ? req.body.password1 : '';
+  const expected1 = process.env.ADMIN_PASSWORD ?? '';
+  if (verifyAdminPassword(submitted1, expected1)) {
+    const step1Token = issueStep1Token();
+    res.status(200).json({ matched: true, step1Token });
+    return;
+  }
+  res.status(200).json({ matched: false });
+});
+
+// Step 2: verifies step1Token (or password1) AND ADMIN_PASSWORD_2 -> returns 200 + adminToken, or 401
+app.post('/api/admin-verify', (req, res) => {
+  const body = (req.body ?? {}) as {
+    step1Token?: unknown;
+    password1?: unknown;
+    password2?: unknown;
+  };
+  const step1Token = typeof body.step1Token === 'string' ? body.step1Token : '';
+  const submitted1 = typeof body.password1 === 'string' ? body.password1 : '';
+  const submitted2 = typeof body.password2 === 'string' ? body.password2 : '';
+
+  const expected1 = process.env.ADMIN_PASSWORD ?? '';
+  const expected2 = process.env.ADMIN_PASSWORD_2 ?? '';
+
+  const step1Valid = step1Token ? consumeStep1Token(step1Token) : verifyAdminPassword(submitted1, expected1);
+  const step2Valid = verifyAdminPassword(submitted2, expected2);
+
+  if (!step1Valid || !step2Valid) {
+    res.status(401).json({
+      ok: false,
+      error: 'UNAUTHORIZED',
+      message: 'אימות המנהל נכשל.',
+    });
+    return;
+  }
+
+  const adminToken = issueAdminToken();
+  res.status(200).json({ ok: true, adminToken });
+});
+
+// Authenticated Official Admin Routes
+
+function requireAdmin(req: express.Request, res: express.Response, next: express.NextFunction) {
+  const token = extractBearer(req);
+  if (!verifyAdminBearerToken(token)) {
+    res.status(401).json({ ok: false, message: 'נדרשת גישת מנהל מאומתת.' });
+    return;
+  }
+  next();
+}
+
+app.get('/api/admin/overview', requireAdmin, (_req, res) => {
+  res.json(buildAdminOverview());
+});
+
+app.post('/api/admin/users/:id/adjust', requireAdmin, (req, res) => {
+  const result = adminAdjustUser(req.params.id, req.body ?? {});
+  if (!result.ok) {
+    res.status(result.status).json({ ok: false, message: result.message });
+    return;
+  }
+  res.json(result);
+});
+
+app.delete('/api/admin/users/:id', requireAdmin, (req, res) => {
+  const result = adminDeleteUser(req.params.id);
+  if (!result.ok) {
+    res.status(result.status).json({ ok: false, message: result.message });
+    return;
+  }
+  res.json(result);
+});
+
+app.post('/api/admin/articles', requireAdmin, (req, res) => {
+  const result = adminCreateArticle(req.body ?? {});
+  if (!result.ok) {
+    res.status(result.status).json({ ok: false, message: result.message });
+    return;
+  }
+  res.status(201).json(result);
+});
+
+app.delete('/api/admin/articles/:id', requireAdmin, (req, res) => {
+  const result = adminDeleteArticle(req.params.id);
+  res.json(result);
+});
+
+app.post('/api/admin/announcement', requireAdmin, (req, res) => {
+  const msg = req.body && typeof req.body.message === 'string' ? req.body.message : '';
+  res.json(adminSetAnnouncement(msg));
+});
+
 app.post('/api/ai/chat', handleAiChat);
 app.post('/api/history/battle-director', handleBattleDirector);
 app.post('/api/gemini', async (req, res) => {
@@ -360,11 +620,12 @@ app.post('/api/gemini', async (req, res) => {
       res.json({ text: response.text ?? '' });
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
-      const status = msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED')
-        ? 429
-        : msg.includes('403') || msg.includes('PERMISSION_DENIED') || msg.includes('API_KEY_INVALID')
-          ? 403
-          : 500;
+      const status =
+        msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED')
+          ? 429
+          : msg.includes('403') || msg.includes('PERMISSION_DENIED') || msg.includes('API_KEY_INVALID')
+            ? 403
+            : 500;
       res.status(status).json({
         error: status === 429 ? 'QUOTA_EXCEEDED' : status === 403 ? 'PERMISSION_DENIED' : 'GEMINI_ERROR',
         message:
@@ -389,9 +650,7 @@ app.use((err: unknown, _req: express.Request, res: express.Response, next: expre
 });
 
 async function startServer() {
-  const isProd = process.env.NODE_ENV === 'production';
-
-  if (!isProd) {
+  if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },

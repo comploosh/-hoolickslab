@@ -1,35 +1,42 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { AdminAuthModal } from './components/AdminAuthModal';
+import { AdminDashboardPanel } from './components/AdminDashboardPanel';
 import { AiChatPanel } from './components/AiChatPanel';
 import { ArticlesPanel, type ArticlesSubtab } from './components/ArticlesPanel';
+import { AuthGateScreen } from './components/AuthGateScreen';
 import { ClickodePanel } from './components/ClickodePanel';
 import { GamesPanel } from './components/GamesPanel';
-import { GoogleSignInButton } from './components/GoogleSignInButton';
 import { Header } from './components/Header';
 import { HistoryPanel } from './components/HistoryPanel';
+import { HolikChestModal } from './components/HolikChestModal';
+import { HolikShopModal } from './components/HolikShopModal';
+import { LaughingPenguinOverlay } from './components/LaughingPenguinOverlay';
 import { MicroscopePanel } from './components/MicroscopePanel';
 import { type PresetId, PresetsPanel } from './components/PresetsPanel';
 import { SandboxPanel } from './components/SandboxPanel';
 import { StageCanvas } from './components/StageCanvas';
-import { DEFAULT_PROGRAM, PALETTES } from './data/clickodeCatalog';
+import { DEFAULT_PROGRAM } from './data/clickodeCatalog';
+import { getHolikById, STARTER_HOLIKS } from './data/holikCatalog';
 import type {
   ClickodeBlock,
+  CustomArticleRecord,
+  HolikGameId,
   HolikParticle,
-  PaletteId,
+  SiteAnnouncement,
+  SiteUser,
   TabId,
   ToolId,
 } from './types/holik';
 import { getMuted, initAudio, playTone, setMuted } from './utils/audio';
-import { AUTHORIZED_OWNER_EMAIL, isAuthorizedOwnerEmail } from './utils/googleDocsParser';
 import {
   decodeBase64Utf8,
   evaluateIfCondition,
   generateHolikIdentity,
   sanitizeClickodeProgram,
 } from './utils/holikIdentity';
-import { clearCachedAccessToken, googleSignIn } from './utils/workspaceAuth';
 
 const MAX_PARTICLES = 450;
-const FULLSCREEN_TABS: TabId[] = ['articles', 'microscope', 'history', 'games', 'ai'];
+const FULLSCREEN_TABS: TabId[] = ['articles', 'microscope', 'history', 'games', 'ai', 'admin'];
 
 const TOOL_SHORTCUTS: Record<string, ToolId> = {
   '1': 'spawn',
@@ -47,9 +54,11 @@ const TOOL_SHORTCUTS: Record<string, ToolId> = {
 };
 
 export default function App() {
+  const [currentUser, setCurrentUser] = useState<SiteUser | null>(null);
+  const [userToken, setUserToken] = useState<string | null>(null);
+
   const [activeTab, setActiveTab] = useState<TabId>('sandbox');
   const [tool, setTool] = useState<ToolId>('spawn');
-  const [palette, setPalette] = useState<PaletteId>('sand');
   const [gravity, setGravity] = useState(0.12);
   const [size, setSize] = useState(6);
   const [bounce, setBounce] = useState(0.78);
@@ -61,6 +70,9 @@ export default function App() {
   const [fps, setFps] = useState(60);
   const [particleSnapshot, setParticleSnapshot] = useState<HolikParticle[]>([]);
   const [selectedHolikId, setSelectedHolikId] = useState<number | null>(null);
+
+  const [isChestOpen, setIsChestOpen] = useState(false);
+  const [isShopOpen, setIsShopOpen] = useState(false);
 
   const [program, setProgram] = useState<ClickodeBlock[]>(() => {
     try {
@@ -81,22 +93,33 @@ export default function App() {
   const [isRunningProgram, setIsRunningProgram] = useState(false);
   const [activeCmdIndex, setActiveCmdIndex] = useState(-1);
 
+  // Public content managed via Official Admin Console
+  const [customArticles, setCustomArticles] = useState<CustomArticleRecord[]>([]);
+  const [publicAnnouncement, setPublicAnnouncement] = useState<SiteAnnouncement | null>(null);
+
+  // Two-step Admin auth & Official Console state
   const [isDocsUnlocked, setIsDocsUnlocked] = useState(false);
   const [articlesSubtab, setArticlesSubtab] = useState<ArticlesSubtab>('articles');
   const [isAdminAuthOpen, setIsAdminAuthOpen] = useState(false);
+  const [pendingStep1Token, setPendingStep1Token] = useState('');
   const [isAdminLoggingIn, setIsAdminLoggingIn] = useState(false);
   const [adminAuthError, setAdminAuthError] = useState<string | null>(null);
+  const [adminToken, setAdminToken] = useState<string | null>(null);
+  const [isAdminUnlocked, setIsAdminUnlocked] = useState(false);
+  const [showLaughingPenguin, setShowLaughingPenguin] = useState(false);
+
+  const activeHolik = getHolikById(currentUser?.activeHolikId ?? STARTER_HOLIKS[0].id);
 
   const particlesRef = useRef<HolikParticle[]>([]);
   const nextHolikIdRef = useRef(1);
   const stageSizeRef = useRef({ width: 760, height: 520 });
   const energyPulseUntilRef = useRef(0);
   const programTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const penguinTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isRunningRef = useRef(false);
 
-  // Refs for fresh physics access during Click-Code execution
   const stateRef = useRef({
-    palette,
+    activeHolik,
     gravity,
     size,
     creaturesMode,
@@ -104,8 +127,166 @@ export default function App() {
   });
 
   useEffect(() => {
-    stateRef.current = { palette, gravity, size, creaturesMode, program };
-  }, [palette, gravity, size, creaturesMode, program]);
+    stateRef.current = { activeHolik, gravity, size, creaturesMode, program };
+  }, [activeHolik, gravity, size, creaturesMode, program]);
+
+  // Re-skin live sandbox particles whenever equipped Holik changes
+  useEffect(() => {
+    particlesRef.current.forEach((p) => {
+      p.holikDefId = activeHolik.id;
+      p.color = activeHolik.baseColor;
+    });
+  }, [activeHolik]);
+
+  const fetchPublicContent = useCallback(async () => {
+    try {
+      const res = await fetch('/api/public-content');
+      if (!res.ok) return;
+      const data = (await res.json()) as {
+        customArticles?: CustomArticleRecord[];
+        announcement?: SiteAnnouncement | null;
+      };
+      if (Array.isArray(data.customArticles)) {
+        setCustomArticles(data.customArticles);
+      }
+      setPublicAnnouncement(data.announcement ?? null);
+    } catch {
+      // Non-critical public content refresh
+    }
+  }, []);
+
+  useEffect(() => {
+    void fetchPublicContent();
+  }, [fetchPublicContent]);
+
+  // Session heartbeat + close-tab beacon for accurate session duration tracking
+  useEffect(() => {
+    if (!userToken) return;
+    const heartbeat = setInterval(() => {
+      void fetch('/api/auth/heartbeat', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${userToken}` },
+      })
+        .then((res) => {
+          if (res.status === 401) {
+            setCurrentUser(null);
+            setUserToken(null);
+          }
+        })
+        .catch(() => {
+          // Ignore transient network drops
+        });
+    }, 15000);
+
+    const onPageHide = () => {
+      if (typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
+        const blob = new Blob([JSON.stringify({ token: userToken })], {
+          type: 'application/json',
+        });
+        navigator.sendBeacon('/api/auth/logout', blob);
+      }
+    };
+
+    window.addEventListener('pagehide', onPageHide);
+    return () => {
+      clearInterval(heartbeat);
+      window.removeEventListener('pagehide', onPageHide);
+    };
+  }, [userToken]);
+
+  const handleLogout = useCallback(() => {
+    if (userToken) {
+      void fetch('/api/auth/logout', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${userToken}` },
+      }).catch(() => {});
+    }
+    setCurrentUser(null);
+    setUserToken(null);
+    setIsChestOpen(false);
+    setIsShopOpen(false);
+    setAdminToken(null);
+    setIsAdminUnlocked(false);
+    setIsDocsUnlocked(false);
+    setActiveTab('sandbox');
+  }, [userToken]);
+
+  const handleEarnStageKlonks = useCallback(
+    async (gameId: HolikGameId, clearedLevel: number) => {
+      if (!userToken) return;
+      try {
+        const res = await fetch('/api/user/reward', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${userToken}`,
+          },
+          body: JSON.stringify({ gameId, clearedLevel }),
+        });
+        if (!res.ok) return;
+        const data = (await res.json()) as { ok?: boolean; user?: SiteUser };
+        if (data.ok && data.user) {
+          setCurrentUser(data.user);
+        }
+      } catch {
+        // Ignore transient network errors
+      }
+    },
+    [userToken]
+  );
+
+  const handleBuyHolik = useCallback(
+    async (holikId: string): Promise<{ ok: boolean; message?: string }> => {
+      if (!userToken) return { ok: false, message: 'נדרשת התחברות.' };
+      try {
+        const res = await fetch('/api/user/buy-holik', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${userToken}`,
+          },
+          body: JSON.stringify({ holikId }),
+        });
+        const data = (await res.json()) as {
+          ok?: boolean;
+          user?: SiteUser;
+          message?: string;
+        };
+        if (res.ok && data.ok && data.user) {
+          setCurrentUser(data.user);
+          return { ok: true };
+        }
+        return { ok: false, message: data.message || 'הרכישה נכשלה.' };
+      } catch {
+        return { ok: false, message: 'תקלת תקשורת עם השרת.' };
+      }
+    },
+    [userToken]
+  );
+
+  const handleEquipHolik = useCallback(
+    async (holikId: string) => {
+      if (!userToken) return;
+      try {
+        const res = await fetch('/api/user/equip-holik', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${userToken}`,
+          },
+          body: JSON.stringify({ holikId }),
+        });
+        const data = (await res.json()) as { ok?: boolean; user?: SiteUser };
+        if (res.ok && data.ok && data.user) {
+          setCurrentUser(data.user);
+          playTone(660, 0.08, 'triangle', 0.06);
+        }
+      } catch {
+        // Ignore transient network errors
+      }
+    },
+    [userToken]
+  );
 
   const syncParticleSnapshot = useCallback(() => {
     const list = particlesRef.current;
@@ -118,25 +299,19 @@ export default function App() {
     });
   }, []);
 
-  const pickRandomColor = useCallback((pal: PaletteId) => {
-    const cols = PALETTES[pal] || PALETTES.sand;
-    return cols[Math.floor(Math.random() * cols.length)];
-  }, []);
-
   const createParticle = useCallback(
     (
       x: number,
       y: number,
       vx?: number,
       vy?: number,
-      radiusOverride?: number,
-      paletteOverride?: PaletteId
+      radiusOverride?: number
     ) => {
       const list = particlesRef.current;
       if (list.length >= MAX_PARTICLES) {
         list.shift();
       }
-      const pal = paletteOverride ?? stateRef.current.palette;
+      const def = stateRef.current.activeHolik;
       const baseSize = stateRef.current.size;
       const r = radiusOverride ?? Math.max(2, baseSize + (Math.random() * 3 - 1.5));
       const id = nextHolikIdRef.current++;
@@ -149,8 +324,8 @@ export default function App() {
         vx: vx !== undefined ? vx : (Math.random() - 0.5) * 6,
         vy: vy !== undefined ? vy : (Math.random() - 0.5) * 6 - 1.5,
         r,
-        color: pickRandomColor(pal),
-        paletteType: pal,
+        color: def.baseColor,
+        holikDefId: def.id,
         bornAt: Date.now(),
         blinkTimer: Math.random() * 200,
         speciesId: identity.speciesId,
@@ -161,7 +336,7 @@ export default function App() {
         holikCode: identity.holikCode,
       });
     },
-    [pickRandomColor]
+    []
   );
 
   const spawnBurst = useCallback(
@@ -170,7 +345,6 @@ export default function App() {
       cy?: number,
       count = 45,
       speed = 8,
-      palOverride?: PaletteId,
       silent = false
     ) => {
       const { width, height } = stageSizeRef.current;
@@ -179,14 +353,7 @@ export default function App() {
       for (let i = 0; i < count; i++) {
         const angle = (Math.PI * 2 * i) / count + Math.random() * 0.3;
         const mag = (0.35 + Math.random() * 0.85) * speed;
-        createParticle(
-          x,
-          y,
-          Math.cos(angle) * mag,
-          Math.sin(angle) * mag,
-          undefined,
-          palOverride
-        );
+        createParticle(x, y, Math.cos(angle) * mag, Math.sin(angle) * mag);
       }
       if (!silent) {
         playTone(520 + Math.random() * 180, 0.14, 'triangle', 0.08);
@@ -195,17 +362,22 @@ export default function App() {
     [createParticle]
   );
 
-  // Initial welcome burst (silent until first user gesture)
+  // Seed stage when logged-in lab mounts
   useEffect(() => {
-    const { width, height } = stageSizeRef.current;
-    spawnBurst(width / 2, height / 2, 65, 7.5, undefined, true);
-    syncParticleSnapshot();
-  }, [spawnBurst, syncParticleSnapshot]);
+    if (!currentUser) return;
+    if (particlesRef.current.length === 0) {
+      const { width, height } = stageSizeRef.current;
+      spawnBurst(width / 2, height / 2, 65, 7.5, true);
+      syncParticleSnapshot();
+    }
+  }, [currentUser, spawnBurst, syncParticleSnapshot]);
 
   // Keyboard shortcuts 1-4 for tools
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (isAdminAuthOpen || activeTab === 'games') return;
+      if (!currentUser || isAdminAuthOpen || isChestOpen || isShopOpen || activeTab === 'games') {
+        return;
+      }
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const tag = document.activeElement ? document.activeElement.tagName : '';
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
@@ -218,11 +390,11 @@ export default function App() {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isAdminAuthOpen, activeTab]);
+  }, [currentUser, isAdminAuthOpen, isChestOpen, isShopOpen, activeTab]);
 
   // Escape closes admin authentication dialog
   useEffect(() => {
-    if (!isAdminAuthOpen) return;
+    if (!isAdminAuthOpen || showLaughingPenguin) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !isAdminLoggingIn) {
         setIsAdminAuthOpen(false);
@@ -230,22 +402,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isAdminAuthOpen, isAdminLoggingIn]);
-
-  const handleChangePalette = useCallback(
-    (nextPalette: PaletteId, silent = false) => {
-      setPalette(nextPalette);
-      stateRef.current.palette = nextPalette;
-      particlesRef.current.forEach((p) => {
-        p.paletteType = nextPalette;
-        p.color = pickRandomColor(nextPalette);
-      });
-      if (!silent) {
-        playTone(620, 0.06, 'triangle', 0.05);
-      }
-    },
-    [pickRandomColor]
-  );
+  }, [isAdminAuthOpen, isAdminLoggingIn, showLaughingPenguin]);
 
   const handleChangeSize = useCallback((nextSize: number) => {
     setSize(nextSize);
@@ -288,14 +445,13 @@ export default function App() {
         setBounce(0.92);
         setTrailLevel(4);
         setCreaturesMode(false);
-        stateRef.current = { ...stateRef.current, gravity: 0, size: 5, creaturesMode: false, palette: 'ocean' };
-        handleChangePalette('ocean', true);
+        stateRef.current = { ...stateRef.current, gravity: 0, size: 5, creaturesMode: false };
         for (let i = 0; i < 140; i++) {
           const angle = i * 0.22;
           const dist = 30 + i * 1.1;
           const x = width / 2 + Math.cos(angle) * dist * 0.8;
           const y = height / 2 + Math.sin(angle) * dist * 0.8;
-          createParticle(x, y, -Math.sin(angle) * 2.8, Math.cos(angle) * 2.8, 5, 'ocean');
+          createParticle(x, y, -Math.sin(angle) * 2.8, Math.cos(angle) * 2.8, 5);
         }
       } else if (preset === 'sandstorm') {
         setGravity(0.28);
@@ -303,16 +459,14 @@ export default function App() {
         setBounce(0.65);
         setTrailLevel(2);
         setCreaturesMode(false);
-        stateRef.current = { ...stateRef.current, gravity: 0.28, size: 4, creaturesMode: false, palette: 'sand' };
-        handleChangePalette('sand', true);
+        stateRef.current = { ...stateRef.current, gravity: 0.28, size: 4, creaturesMode: false };
         for (let i = 0; i < 180; i++) {
           createParticle(
             Math.random() * width,
             Math.random() * height * 0.5,
             (Math.random() - 0.5) * 10,
             Math.random() * 2,
-            4,
-            'sand'
+            4
           );
         }
       } else if (preset === 'fireworks') {
@@ -321,24 +475,22 @@ export default function App() {
         setBounce(0.85);
         setTrailLevel(5);
         setCreaturesMode(false);
-        stateRef.current = { ...stateRef.current, gravity: 0.1, size: 5, creaturesMode: false, palette: 'cyber' };
-        handleChangePalette('cyber', true);
-        spawnBurst(width * 0.35, height * 0.4, 55, 8, 'cyber', true);
-        spawnBurst(width * 0.65, height * 0.45, 55, 8, 'cyber', true);
+        stateRef.current = { ...stateRef.current, gravity: 0.1, size: 5, creaturesMode: false };
+        spawnBurst(width * 0.35, height * 0.4, 55, 8, true);
+        spawnBurst(width * 0.65, height * 0.45, 55, 8, true);
       } else if (preset === 'creatures') {
         setGravity(0.12);
         setSize(10);
         setBounce(0.82);
         setTrailLevel(2);
         setCreaturesMode(true);
-        stateRef.current = { ...stateRef.current, gravity: 0.12, size: 10, creaturesMode: true, palette: 'rainbow' };
-        handleChangePalette('rainbow', true);
-        spawnBurst(width / 2, height / 2, 45, 7, 'rainbow', true);
+        stateRef.current = { ...stateRef.current, gravity: 0.12, size: 10, creaturesMode: true };
+        spawnBurst(width / 2, height / 2, 45, 7, true);
       }
       syncParticleSnapshot();
       playTone(580, 0.12, 'triangle', 0.07);
     },
-    [createParticle, handleChangePalette, spawnBurst, syncParticleSnapshot]
+    [createParticle, spawnBurst, syncParticleSnapshot]
   );
 
   // Click-Code Runner
@@ -357,6 +509,10 @@ export default function App() {
       if (programTimerRef.current) {
         clearTimeout(programTimerRef.current);
         programTimerRef.current = null;
+      }
+      if (penguinTimerRef.current) {
+        clearTimeout(penguinTimerRef.current);
+        penguinTimerRef.current = null;
       }
     };
   }, []);
@@ -427,10 +583,6 @@ export default function App() {
         setGravity(nextG);
         stateRef.current.gravity = nextG;
         playTone(400, 0.12, 'triangle', 0.06);
-      } else if (actionId === 'palette') {
-        const keys = Object.keys(PALETTES) as PaletteId[];
-        const nextIdx = (keys.indexOf(stateRef.current.palette) + 1) % keys.length;
-        handleChangePalette(keys[nextIdx]);
       } else if (actionId === 'toggleEyes') {
         const next = !stateRef.current.creaturesMode;
         setCreaturesMode(next);
@@ -446,7 +598,7 @@ export default function App() {
 
       syncParticleSnapshot();
     },
-    [handleChangePalette, handleChangeSize, handleRain, spawnBurst, syncParticleSnapshot]
+    [handleChangeSize, handleRain, spawnBurst, syncParticleSnapshot]
   );
 
   const executeBlock = useCallback(
@@ -512,34 +664,64 @@ export default function App() {
     playTone(460, 0.05, 'sine', 0.04);
   };
 
-  const handleAdminGoogleSignIn = async () => {
+  const triggerWrongPasswordPenguin = useCallback(() => {
+    if (penguinTimerRef.current) {
+      clearTimeout(penguinTimerRef.current);
+    }
+    setShowLaughingPenguin(true);
+    playTone(460, 0.08, 'triangle', 0.06);
+    penguinTimerRef.current = setTimeout(() => {
+      penguinTimerRef.current = null;
+      setShowLaughingPenguin(false);
+      setIsAdminAuthOpen(false);
+      setPendingStep1Token('');
+      setAdminAuthError(null);
+    }, 2500);
+  }, []);
+
+  const handleAdminStep2Submit = async (step1Token: string, password2: string) => {
     setIsAdminLoggingIn(true);
     setAdminAuthError(null);
     try {
-      const result = await googleSignIn();
-      if (!result) return;
-      if (!isAuthorizedOwnerEmail(result.user.email)) {
-        clearCachedAccessToken();
-        setAdminAuthError(
-          `אין הרשאה: רק חשבון הבעלים (${AUTHORIZED_OWNER_EMAIL}) מורשה לגשת לאזור זה.`
-        );
+      const res = await fetch('/api/admin-verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ step1Token, password2 }),
+      });
+
+      const data = (await res.json().catch(() => ({}))) as { ok?: boolean; adminToken?: string };
+
+      if (res.ok && data.ok && data.adminToken) {
+        setIsAdminAuthOpen(false);
+        setPendingStep1Token('');
+        setAdminToken(data.adminToken);
+        setIsAdminUnlocked(true);
+        setIsDocsUnlocked(true);
+        setActiveTab('admin');
+        playTone(680, 0.12, 'triangle', 0.07);
         return;
       }
-      setIsAdminAuthOpen(false);
-      setIsDocsUnlocked(true);
-      setArticlesSubtab('docs');
-      setActiveTab('articles');
-      playTone(640, 0.1, 'triangle', 0.06);
-    } catch (err) {
-      setAdminAuthError(
-        err instanceof Error
-          ? `ההתחברות ל-Google בוטלה או נכשלה: ${err.message}`
-          : 'ההתחברות ל-Google נכשלה.'
-      );
+
+      triggerWrongPasswordPenguin();
+    } catch {
+      triggerWrongPasswordPenguin();
     } finally {
       setIsAdminLoggingIn(false);
     }
   };
+
+  // Gate entire site behind Username + Password login screen (No Google auth)
+  if (!currentUser || !userToken) {
+    return (
+      <AuthGateScreen
+        onAuthenticated={(user, token) => {
+          setCurrentUser(user);
+          setUserToken(token);
+          playTone(620, 0.1, 'triangle', 0.07);
+        }}
+      />
+    );
+  }
 
   const isFullscreen = FULLSCREEN_TABS.includes(activeTab);
 
@@ -557,7 +739,20 @@ export default function App() {
           setMuted(next);
           if (!next) playTone(600, 0.07, 'sine', 0.05);
         }}
+        currentUser={currentUser}
+        isAdminUnlocked={isAdminUnlocked}
+        onLogout={handleLogout}
       />
+
+      {publicAnnouncement && publicAnnouncement.message && (
+        <div
+          role="status"
+          data-testid="site-announcement-banner"
+          className="bg-gradient-to-l from-emerald-950/90 via-slate-900/95 to-amber-950/90 border-b border-emerald-500/35 px-4 py-2 text-center text-xs sm:text-sm font-bold text-emerald-200"
+        >
+          📢 {publicAnnouncement.message}
+        </div>
+      )}
 
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 py-4 grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
         <StageCanvas
@@ -567,7 +762,7 @@ export default function App() {
             setTool(t);
             playTone(540, 0.05, 'sine', 0.04);
           }}
-          palette={palette}
+          activeHolik={activeHolik}
           gravity={gravity}
           size={size}
           bounce={bounce}
@@ -612,8 +807,11 @@ export default function App() {
         >
           {activeTab === 'sandbox' && (
             <SandboxPanel
-              palette={palette}
-              onChangePalette={handleChangePalette}
+              activeHolik={activeHolik}
+              unlockedCount={currentUser.unlockedHolikIds.length}
+              klonks={currentUser.klonks}
+              onOpenChest={() => setIsChestOpen(true)}
+              onOpenShop={() => setIsShopOpen(true)}
               gravity={gravity}
               onChangeGravity={(nextG) => {
                 setGravity(nextG);
@@ -665,6 +863,7 @@ export default function App() {
               isDocsUnlocked={isDocsUnlocked}
               subtab={articlesSubtab}
               onChangeSubtab={setArticlesSubtab}
+              customArticles={customArticles}
             />
           )}
 
@@ -706,21 +905,51 @@ export default function App() {
 
           {activeTab === 'history' && <HistoryPanel />}
 
-          {activeTab === 'games' && <GamesPanel />}
+          {activeTab === 'games' && (
+            <GamesPanel
+              activeHolik={activeHolik}
+              onEarnStageKlonks={handleEarnStageKlonks}
+            />
+          )}
 
           {activeTab === 'ai' && (
             <AiChatPanel
               particleCount={particleCount}
-              palette={palette}
+              activeHolik={activeHolik}
               gravity={gravity}
               size={size}
               bounce={bounce}
               creaturesMode={creaturesMode}
               activeTool={tool}
               programLength={program.length}
-              onTriggerAdminAuth={() => {
+              onTriggerAdminStep2={(step1Token) => {
+                if (penguinTimerRef.current) {
+                  clearTimeout(penguinTimerRef.current);
+                  penguinTimerRef.current = null;
+                }
+                setShowLaughingPenguin(false);
                 setAdminAuthError(null);
+                setPendingStep1Token(step1Token);
                 setIsAdminAuthOpen(true);
+              }}
+            />
+          )}
+
+          {activeTab === 'admin' && isAdminUnlocked && adminToken && (
+            <AdminDashboardPanel
+              adminToken={adminToken}
+              currentAnnouncement={publicAnnouncement}
+              customArticles={customArticles}
+              onRefreshPublicContent={fetchPublicContent}
+              onOpenGoogleDocsArticles={() => {
+                setIsDocsUnlocked(true);
+                setArticlesSubtab('docs');
+                setActiveTab('articles');
+              }}
+              onLockAdmin={() => {
+                setAdminToken(null);
+                setIsAdminUnlocked(false);
+                setActiveTab('sandbox');
               }}
             />
           )}
@@ -746,86 +975,46 @@ export default function App() {
           </div>
           <p className="text-xs sm:text-sm leading-relaxed text-slate-300">
             ברוכים הבאים אל <strong>מעבדת החוליקים (hoolickslab)</strong> — סימולציית פיזיקה
-            אינטראקטיבית בדפדפן המשלבת קוד חזותי, חול דיגיטלי ונחילי חלקיקים חיים בזמן אמת. צרו
-            גשם חלקיקים, כוונו את כוח הכבידה והקפיציות, ושלטו בתנועה בעזרת כלי משיכה, דחייה
-            ומערבולת.
-          </p>
-          <p className="text-xs sm:text-sm leading-relaxed text-slate-400">
-            המעבדה כוללת עורך תכנות בקליקים (<strong>קליקוד</strong>) לבניית אלגוריתמים ושמירת
-            תסריטים, מיקרוסקופ מדעי לסריקת שלושת מיני החוליקים עד רמת ה-DNA, ארכיון מחקרים ומאמרי
-            פילוסופים יוונים, כרוניקת קרבות אפיים ושיחה חיה עם חוקר החוליקים.
+            אינטראקטיבית בדפדפן המשלבת קוד חזותי, תיבת 250 חוליקים מיוחדים, קלונקים, ומיינקראפט חוליקים.
           </p>
         </section>
       </footer>
 
-      {isAdminAuthOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4"
-          onClick={() => {
-            if (!isAdminLoggingIn) setIsAdminAuthOpen(false);
-          }}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="admin-auth-title"
-            data-testid="admin-auth-modal"
-            className="w-full max-w-md rounded-2xl border border-emerald-500/40 bg-slate-900/95 p-6 shadow-2xl shadow-black/70 space-y-4 text-right"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex items-center gap-3">
-                <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-500/15 border border-emerald-400/30 text-lg">
-                  🔐
-                </span>
-                <div>
-                  <h2 id="admin-auth-title" className="text-base font-extrabold text-white">
-                    אימות גישת מנהל
-                  </h2>
-                  <p className="text-xs text-slate-400">
-                    הזדהות באמצעות חשבון Google המורשה לפתיחת עורך המסמכים
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                aria-label="סגירת חלון אימות"
-                disabled={isAdminLoggingIn}
-                onClick={() => setIsAdminAuthOpen(false)}
-                className="rounded-lg px-2 py-1 text-xs text-slate-400 hover:bg-slate-800 hover:text-white disabled:opacity-50"
-              >
-                ✕
-              </button>
-            </div>
+      <HolikChestModal
+        open={isChestOpen}
+        unlockedIds={currentUser.unlockedHolikIds}
+        activeHolikId={currentUser.activeHolikId}
+        onEquipHolik={handleEquipHolik}
+        onOpenShop={() => {
+          setIsChestOpen(false);
+          setIsShopOpen(true);
+        }}
+        onClose={() => setIsChestOpen(false)}
+      />
 
-            {adminAuthError && (
-              <div
-                role="alert"
-                className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-200 leading-relaxed"
-              >
-                {adminAuthError}
-              </div>
-            )}
+      <HolikShopModal
+        open={isShopOpen}
+        klonks={currentUser.klonks}
+        unlockedIds={currentUser.unlockedHolikIds}
+        activeHolikId={currentUser.activeHolikId}
+        onBuyHolik={handleBuyHolik}
+        onEquipHolik={handleEquipHolik}
+        onClose={() => setIsShopOpen(false)}
+      />
 
-            <div className="flex flex-col items-center gap-3 pt-1">
-              <GoogleSignInButton
-                onClick={handleAdminGoogleSignIn}
-                disabled={isAdminLoggingIn}
-                label={isAdminLoggingIn ? 'מאמת מול Google...' : 'Sign in with Google'}
-              />
-              <button
-                type="button"
-                disabled={isAdminLoggingIn}
-                onClick={() => setIsAdminAuthOpen(false)}
-                className="text-xs text-slate-400 hover:text-slate-200 px-3 py-1.5 rounded-lg hover:bg-slate-800/70 transition-colors disabled:opacity-50"
-              >
-                ביטול
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <AdminAuthModal
+        open={isAdminAuthOpen && !showLaughingPenguin}
+        isVerifying={isAdminLoggingIn}
+        step1Token={pendingStep1Token}
+        errorMessage={adminAuthError}
+        onClose={() => {
+          setIsAdminAuthOpen(false);
+          setPendingStep1Token('');
+        }}
+        onSubmitPassword2={handleAdminStep2Submit}
+      />
+
+      <LaughingPenguinOverlay visible={showLaughingPenguin} />
     </div>
   );
 }
-

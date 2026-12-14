@@ -16,7 +16,7 @@ const PRESETS: {
   {
     id: 'galaxy',
     title: '🌌 מערבולת גלקטית',
-    desc: 'אפס כבידה, תנועה סיבובית וצבעי אוקיינוס',
+    desc: 'אפס כבידה, תנועה סיבובית והדגשת שובל',
     accent: 'text-indigo-300',
     hoverBorder: 'hover:border-indigo-400/50',
   },

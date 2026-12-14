@@ -1,3 +1,5 @@
+export type ToolId = 'spawn' | 'attract' | 'repel' | 'vortex';
+
 export type TabId =
   | 'sandbox'
   | 'clickode'
@@ -6,13 +8,97 @@ export type TabId =
   | 'microscope'
   | 'history'
   | 'games'
-  | 'ai';
-
-export type ToolId = 'spawn' | 'attract' | 'repel' | 'vortex';
-
-export type PaletteId = 'sand' | 'cyber' | 'ocean' | 'sunset' | 'rainbow';
+  | 'ai'
+  | 'admin';
 
 export type HolikSpeciesId = 'aurum' | 'vortex' | 'umbra';
+
+export type HolikGameId =
+  | 'minecraft'
+  | 'portal'
+  | 'catcher'
+  | 'slingshot'
+  | 'snake'
+  | 'breakout'
+  | 'space'
+  | 'flappy'
+  | 'dodge'
+  | 'memory'
+  | 'whack'
+  | 'platformer'
+  | 'maze'
+  | 'tower'
+  | 'survivor'
+  | 'simon'
+  | 'math'
+  | 'clicker'
+  | 'dino';
+
+export type HolikTier = 'starter' | 'common' | 'rare' | 'epic' | 'legendary' | 'mythic';
+
+export type HolikAccessoryId =
+  | 'none'
+  | 'pirate_eyepatch'
+  | 'crown'
+  | 'sunglasses'
+  | 'cyber_visor'
+  | 'wizard_hat'
+  | 'angel_halo'
+  | 'devil_horns'
+  | 'ninja_band'
+  | 'headphones'
+  | 'wings'
+  | 'goggles'
+  | 'leaf_sprout'
+  | 'antenna'
+  | 'shield_crest'
+  | 'star_badge';
+
+export type HolikEffectId =
+  | 'solid'
+  | 'color_shift'
+  | 'galaxy_swirl'
+  | 'electric_sparks'
+  | 'lava_core'
+  | 'icy_crystal'
+  | 'aurora_pulse'
+  | 'pixel_glitch'
+  | 'solar_flare'
+  | 'shadow_mist';
+
+export type HolikAbilityType =
+  | 'score_boost'
+  | 'speed_boost'
+  | 'magnet_range'
+  | 'bonus_time'
+  | 'extra_life'
+  | 'power_shot'
+  | 'mining_yield'
+  | 'klonk_bonus'
+  | 'shield_charge';
+
+export interface HolikGameAbility {
+  gameId: HolikGameId;
+  abilityType: HolikAbilityType;
+  value: number;
+  label: string;
+}
+
+export interface HolikDef {
+  id: string;
+  index: number;
+  name: string;
+  description: string;
+  tier: HolikTier;
+  isStarter: boolean;
+  price: number;
+  baseColor: string;
+  accentColor: string;
+  glowColor: string;
+  accessory: HolikAccessoryId;
+  effect: HolikEffectId;
+  abilities: HolikGameAbility[];
+}
 
 export interface HolikParticle {
   id: number;
@@ -22,7 +108,7 @@ export interface HolikParticle {
   vy: number;
   r: number;
   color: string;
-  paletteType: PaletteId;
+  holikDefId: string;
   bornAt: number;
   blinkTimer: number;
   speciesId: HolikSpeciesId;
@@ -45,10 +131,9 @@ export type ClickodeCommandId =
   | 'jumpUp'
   | 'setG'
   | 'flipG'
-  | 'wait'
   | 'ifThen'
+  | 'wait'
   | 'repeatPrev'
-  | 'palette'
   | 'toggleEyes'
   | 'setTrail'
   | 'playNote';
@@ -66,7 +151,6 @@ export type IfActionId =
   | 'gather'
   | 'delete20'
   | 'spawn30'
-  | 'palette'
   | 'flipG'
   | 'setG0'
   | 'clearAll';
@@ -78,13 +162,6 @@ export interface ClickodeBlock {
   thenCmd?: IfActionId;
 }
 
-export interface SavedClickodeScript {
-  id: string;
-  name: string;
-  createdAt: number;
-  program: ClickodeBlock[];
-}
-
 export interface ClickodeTemplate {
   id: string;
   name: string;
@@ -92,13 +169,20 @@ export interface ClickodeTemplate {
   program: ClickodeBlock[];
 }
 
+export interface SavedClickodeScript {
+  id: string;
+  name: string;
+  createdAt: number;
+  program: ClickodeBlock[];
+}
+
 export interface AcademicArticle {
   id: string;
   title: string;
-  journal: string;
   author: string;
   institution: string;
   year: string;
+  journal: string;
   doi: string;
   abstract: string;
   methodology: string;
@@ -134,8 +218,69 @@ export interface HistoryBattleEra {
   };
 }
 
+export interface SiteUser {
+  id: string;
+  username: string;
+  createdAt: string;
+  klonks: number;
+  unlockedHolikIds: string[];
+  activeHolikId: string;
+  totalLogins: number;
+  lastLoginAt: string | null;
+}
+
+export interface UserSessionLog {
+  id: string;
+  userId: string;
+  username: string;
+  loginAt: string;
+  lastSeenAt: string;
+  logoutAt: string | null;
+  durationSeconds: number;
+  isActive: boolean;
+}
+
+export interface AdminUserSummary {
+  id: string;
+  username: string;
+  createdAt: string;
+  klonks: number;
+  unlockedCount: number;
+  activeHolikId: string;
+  totalLogins: number;
+  totalTimeSeconds: number;
+  lastLoginAt: string | null;
+  isOnline: boolean;
+  currentSessionSeconds: number;
+  sessions: UserSessionLog[];
+}
+
+export interface CustomArticleRecord extends AcademicArticle {
+  createdAt: string;
+  createdBy: string;
+}
+
+export interface SiteAnnouncement {
+  message: string;
+  updatedAt: string;
+}
+
 export interface AiChatMessage {
   id: string;
   role: 'user' | 'model' | 'error';
   text: string;
+}
+
+export interface AdminOverviewData {
+  stats: {
+    totalUsers: number;
+    onlineUsers: number;
+    totalKlonksInEconomy: number;
+    totalSessions: number;
+    customArticlesCount: number;
+  };
+  users: AdminUserSummary[];
+  recentSessions: UserSessionLog[];
+  customArticles: CustomArticleRecord[];
+  announcement: SiteAnnouncement | null;
 }

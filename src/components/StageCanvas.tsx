@@ -1,7 +1,9 @@
 import React, { useEffect, useRef } from 'react';
-import type { HolikParticle, PaletteId, ToolId } from '../types/holik';
+import { getHolikById } from '../data/holikCatalog';
+import type { HolikDef, HolikParticle, ToolId } from '../types/holik';
 import { initAudio, playTone } from '../utils/audio';
 import { computeProximityLinks } from '../utils/holikIdentity';
+import { drawStyledHolik, resolveHolikBodyColor } from '../utils/holikRenderer';
 import {
   advanceParticleTrail,
   getTrailMaxPoints,
@@ -12,7 +14,7 @@ interface StageCanvasProps {
   particlesRef: React.MutableRefObject<HolikParticle[]>;
   tool: ToolId;
   onSelectTool: (tool: ToolId) => void;
-  palette: PaletteId;
+  activeHolik: HolikDef;
   gravity: number;
   size: number;
   bounce: number;
@@ -48,7 +50,7 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
   particlesRef,
   tool,
   onSelectTool,
-  palette,
+  activeHolik,
   gravity,
   size,
   bounce,
@@ -69,10 +71,9 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
   const pointerRef = useRef({ x: 0, y: 0, active: false, down: false });
   const trailsRef = useRef<Map<number, TrailPoint[]>>(new Map());
 
-  // Keep fresh state in refs for the 60Hz animation loop
   const propsRef = useRef({
     tool,
-    palette,
+    activeHolik,
     gravity,
     size,
     bounce,
@@ -89,7 +90,7 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
   useEffect(() => {
     propsRef.current = {
       tool,
-      palette,
+      activeHolik,
       gravity,
       size,
       bounce,
@@ -240,8 +241,6 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
           }
         }
 
-        // Enhanced simulation interaction: subtle aura & thin energy links
-        // when Holikim get close to each other in "attract" or "vortex" mode
         const isAuraTool = latest.tool === 'attract' || latest.tool === 'vortex';
         const isPulseActive = now < energyPulseUntilRef.current;
         if ((isAuraTool || isPulseActive) && particles.length > 1) {
@@ -268,7 +267,6 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
             ctx.stroke();
           }
 
-          // Subtle soft halo around particles participating in proximity clusters
           connectedIdx.forEach((idx) => {
             const p = particles[idx];
             ctx.beginPath();
@@ -302,6 +300,8 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
         for (let i = 0; i < particles.length; i++) {
           const p = particles[i];
           activeIds.add(p.id);
+          const holikDef = getHolikById(p.holikDefId || latest.activeHolik.id);
+          const trailColor = resolveHolikBodyColor(holikDef, now, p.id);
 
           const nextTrail = advanceParticleTrail(
             trailsRef.current.get(p.id),
@@ -325,64 +325,29 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
               ctx.globalAlpha = progress * 0.28;
               ctx.beginPath();
               ctx.arc(pt.x, pt.y, Math.max(1.2, p.r * (0.35 + progress * 0.45)), 0, Math.PI * 2);
-              ctx.fillStyle = p.color;
+              ctx.fillStyle = trailColor;
               ctx.fill();
             }
             ctx.restore();
           }
 
-          ctx.beginPath();
-          ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
-          ctx.fillStyle = p.color;
-          ctx.fill();
-
-          if (latest.creaturesMode && p.r >= 5) {
-            const isBlinking = p.blinkTimer < 0;
-            const eyeOffsetX = p.r * 0.34;
-            const eyeOffsetY = -p.r * 0.14;
-            const eyeR = Math.max(1.1, p.r * 0.18);
-
-            if (!isBlinking) {
-              ctx.fillStyle = '#ffffff';
-              ctx.beginPath();
-              ctx.arc(p.x - eyeOffsetX, p.y + eyeOffsetY, eyeR, 0, Math.PI * 2);
-              ctx.arc(p.x + eyeOffsetX, p.y + eyeOffsetY, eyeR, 0, Math.PI * 2);
-              ctx.fill();
-
-              const lookAngle = ptr.active
-                ? Math.atan2(ptr.y - p.y, ptr.x - p.x)
-                : Math.atan2(p.vy, p.vx);
-              const pxOff = Math.cos(lookAngle) * (eyeR * 0.35);
-              const pyOff = Math.sin(lookAngle) * (eyeR * 0.35);
-
-              ctx.fillStyle = '#0f172a';
-              ctx.beginPath();
-              ctx.arc(
-                p.x - eyeOffsetX + pxOff,
-                p.y + eyeOffsetY + pyOff,
-                eyeR * 0.55,
-                0,
-                Math.PI * 2
-              );
-              ctx.arc(
-                p.x + eyeOffsetX + pxOff,
-                p.y + eyeOffsetY + pyOff,
-                eyeR * 0.55,
-                0,
-                Math.PI * 2
-              );
-              ctx.fill();
-            } else {
-              ctx.strokeStyle = '#0f172a';
-              ctx.lineWidth = 1.2;
-              ctx.beginPath();
-              ctx.moveTo(p.x - eyeOffsetX - eyeR, p.y + eyeOffsetY);
-              ctx.lineTo(p.x - eyeOffsetX + eyeR, p.y + eyeOffsetY);
-              ctx.moveTo(p.x + eyeOffsetX - eyeR, p.y + eyeOffsetY);
-              ctx.lineTo(p.x + eyeOffsetX + eyeR, p.y + eyeOffsetY);
-              ctx.stroke();
-            }
-          }
+          drawStyledHolik(
+            ctx,
+            {
+              x: p.x,
+              y: p.y,
+              r: p.r,
+              vx: p.vx,
+              vy: p.vy,
+              blinkTimer: p.blinkTimer,
+              lookAtX: ptr.active ? ptr.x : null,
+              lookAtY: ptr.active ? ptr.y : null,
+              seed: p.id,
+            },
+            holikDef,
+            now,
+            latest.creaturesMode
+          );
         }
 
         if (trailsRef.current.size > activeIds.size) {
@@ -420,7 +385,6 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
     };
   }, [visible, particlesRef, stageSizeRef, energyPulseUntilRef]);
 
-  // Reset pointer & re-measure when stage visibility changes
   useEffect(() => {
     if (!visible) {
       pointerRef.current.active = false;
@@ -453,7 +417,7 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
     } catch {
-      // Ignore synthetic/non-capturable pointer events
+      // Ignore
     }
     updatePointerPos(e);
     pointerRef.current.active = true;
@@ -510,15 +474,11 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
           className="w-full h-full block cursor-crosshair touch-none"
         />
 
-        {/* Floating Top-Right Hint */}
         <div className="pointer-events-none absolute top-3 right-3 px-3 py-1.5 rounded-xl bg-slate-950/80 backdrop-blur-md border border-slate-700/60 text-xs text-slate-200 flex items-center gap-2 shadow-md">
-          <span className="text-amber-300" aria-hidden="true">
-            ●
-          </span>
+          <span className="text-amber-300" aria-hidden="true">●</span>
           <span id="hint-text">{TOOL_HINTS[tool]}</span>
         </div>
 
-        {/* Floating Bottom Tool Bar */}
         <div className="absolute bottom-3 inset-x-3 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
           <div className="pointer-events-auto flex flex-wrap items-center gap-1.5 glass-panel px-2.5 py-2 rounded-2xl shadow-lg">
             {TOOL_BUTTONS.map((btn) => {
@@ -536,11 +496,7 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
                   }`}
                 >
                   <span>{btn.label}</span>
-                  <kbd
-                    className={`px-1.5 py-0.5 text-[10px] rounded font-mono ${
-                      active ? 'bg-black/20' : 'bg-white/10'
-                    }`}
-                  >
+                  <kbd className={`px-1.5 py-0.5 text-[10px] rounded font-mono ${active ? 'bg-black/20' : 'bg-white/10'}`}>
                     {btn.keyHint}
                   </kbd>
                 </button>

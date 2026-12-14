@@ -1,5 +1,6 @@
 import React from 'react';
-import type { TabId } from '../types/holik';
+import type { SiteUser, TabId } from '../types/holik';
+import { formatKlonks } from '../utils/holikEconomy';
 
 interface HeaderProps {
   activeTab: TabId;
@@ -8,6 +9,9 @@ interface HeaderProps {
   fps: number;
   isMuted: boolean;
   onToggleMute: () => void;
+  currentUser: SiteUser | null;
+  isAdminUnlocked: boolean;
+  onLogout: () => void;
 }
 
 const NAV_ITEMS: { id: TabId; label: string }[] = [
@@ -28,6 +32,9 @@ export const Header: React.FC<HeaderProps> = ({
   fps,
   isMuted,
   onToggleMute,
+  currentUser,
+  isAdminUnlocked,
+  onLogout,
 }) => {
   return (
     <header className="glass-panel md:sticky md:top-0 z-30 border-b border-slate-800/80">
@@ -57,19 +64,14 @@ export const Header: React.FC<HeaderProps> = ({
                   <stop offset="100%" stopColor="#818cf8" />
                 </linearGradient>
               </defs>
-
-              {/* Golden sand dune */}
               <path
                 d="M8 48 C18 39, 28 45, 38 41 C45 38, 51 40, 56 44 L56 56 L8 56 Z"
                 fill="url(#holikSandGrad)"
                 opacity="0.92"
               />
-              {/* Fine sand grain highlights */}
               <circle cx="19" cy="49" r="1.4" fill="#fef3c7" opacity="0.85" />
               <circle cx="32" cy="47" r="1.3" fill="#fef3c7" opacity="0.8" />
               <circle cx="45" cy="46" r="1.5" fill="#fed7aa" opacity="0.85" />
-
-              {/* Code angle brackets < > */}
               <path
                 d="M21 20 L13 28 L21 36 M43 20 L51 28 L43 36"
                 stroke="url(#holikCodeGrad)"
@@ -77,8 +79,6 @@ export const Header: React.FC<HeaderProps> = ({
                 strokeLinecap="round"
                 strokeLinejoin="round"
               />
-
-              {/* Glowing orbital particles */}
               <circle cx="32" cy="24" r="4.2" fill="#fbbf24" />
               <circle cx="32" cy="24" r="7" stroke="#fbbf24" strokeOpacity="0.32" strokeWidth="1.2" />
               <circle cx="26" cy="14" r="2.3" fill="#38bdf8" />
@@ -88,7 +88,7 @@ export const Header: React.FC<HeaderProps> = ({
           </div>
           <div>
             <span className="block text-xl sm:text-2xl font-extrabold tracking-tight bg-gradient-to-l from-amber-300 via-orange-300 to-indigo-300 bg-clip-text text-transparent whitespace-nowrap">
-              קליקוד חוליקים
+              מעבדת החוליקים
             </span>
             <p className="text-xs text-slate-400 hidden xl:block">
               לחץ, תכנת בקליקים והחיה נחילים של חוליקים על המסך
@@ -124,26 +124,61 @@ export const Header: React.FC<HeaderProps> = ({
               </button>
             );
           })}
+
+          {isAdminUnlocked && (
+            <button
+              id="tab-admin"
+              type="button"
+              onClick={() => onSelectTab('admin')}
+              className={`px-2.5 py-1.5 rounded-lg text-xs sm:text-sm font-extrabold transition whitespace-nowrap shrink-0 cursor-pointer ${
+                activeTab === 'admin'
+                  ? 'bg-emerald-500 text-slate-950 shadow'
+                  : 'text-emerald-300 hover:text-white hover:bg-emerald-950/60'
+              }`}
+            >
+              🛡️ מסך מנהל
+            </button>
+          )}
         </nav>
 
-        {/* Stats & Audio */}
+        {/* User Balance, Stats & Audio */}
         <div className="flex items-center gap-2 shrink-0">
-          <div className="hidden md:flex items-center gap-3 px-3 py-1.5 rounded-xl bg-slate-900/80 border border-slate-800 text-xs font-mono-tech">
+          {currentUser && (
+            <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-900/90 border border-amber-500/35 text-xs">
+              <span className="text-slate-200 font-bold max-w-[90px] truncate" title={currentUser.username}>
+                {currentUser.username}
+              </span>
+              <span className="text-slate-600" aria-hidden="true">
+                ·
+              </span>
+              <span
+                data-testid="header-klonks-balance"
+                className="text-amber-300 font-extrabold font-mono-tech tabular-nums whitespace-nowrap"
+              >
+                {formatKlonks(currentUser.klonks)}
+              </span>
+              <button
+                id="btn-site-logout"
+                type="button"
+                onClick={onLogout}
+                title="התנתק מהחשבון"
+                className="text-[11px] text-slate-400 hover:text-rose-300 pr-1 transition cursor-pointer"
+              >
+                יציאה
+              </button>
+            </div>
+          )}
+
+          <div className="hidden xl:flex items-center gap-2.5 px-3 py-1.5 rounded-xl bg-slate-900/80 border border-slate-800 text-xs font-mono-tech tabular-nums">
             <span className="text-slate-400">
-              חוליקים:{' '}
-              <strong id="stat-count" className="text-amber-300 font-bold">
-                {particleCount}
-              </strong>
+              חוליקים: <strong id="stat-count" className="text-amber-300 font-bold">{particleCount}</strong>
             </span>
             <span className="text-slate-600">|</span>
             <span className="text-slate-400">
-              קצב:{' '}
-              <strong id="stat-fps" className="text-emerald-400 font-bold">
-                {fps}
-              </strong>{' '}
-              FPS
+              <strong id="stat-fps" className="text-emerald-400 font-bold">{fps}</strong> FPS
             </span>
           </div>
+
           <button
             id="btn-mute"
             type="button"
@@ -153,39 +188,13 @@ export const Header: React.FC<HeaderProps> = ({
             className="p-2 rounded-xl bg-slate-900/90 border border-slate-800 text-slate-300 hover:text-amber-300 hover:border-amber-500/40 transition cursor-pointer"
           >
             {isMuted ? (
-              <svg
-                className="w-5 h-5 text-rose-400"
-                fill="none"
-                viewBox="0 0 24 24"
-                stroke="currentColor"
-                strokeWidth="2"
-                aria-hidden="true"
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  d="M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z"
-                />
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  d="M17 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2"
-                />
+              <svg className="w-5 h-5 text-rose-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z" />
+                <path strokeLinecap="round" strokeLinejoin="round" d="M17 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2" />
               </svg>
             ) : (
-              <svg
-                className="w-5 h-5"
-                fill="none"
-                viewBox="0 0 24 24"
-                stroke="currentColor"
-                strokeWidth="2"
-                aria-hidden="true"
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  d="M15.536 8.464a5 5 0 010 7.072m2.828-9.9a9 9 0 010 12.728M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z"
-                />
+              <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M15.536 8.464a5 5 0 010 7.072m2.828-9.9a9 9 0 010 12.728M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z" />
               </svg>
             )}
           </button>

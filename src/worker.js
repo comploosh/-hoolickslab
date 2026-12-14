@@ -1,6 +1,63 @@
 const GEMINI_MODEL = 'gemini-4-hydrogen';
 const GEMINI_ENDPOINT = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`;
 
+const STARTER_IDS = Array.from({ length: 50 }, (_, i) => `starter_${i + 1}`);
+const ONLINE_IDLE_MS = 90_000;
+
+function getShopHolikPrice(holikId) {
+  const m = /^holik_(\d+)$/.exec(String(holikId || ''));
+  if (!m) return null;
+  const globalIndex = Number(m[1]);
+  if (globalIndex < 51 || globalIndex > 250) return null;
+  const offset = globalIndex - 51;
+  const rawPrice = 15 + Math.floor(Math.pow(offset / 199, 1.35) * 665);
+  return Math.max(15, Math.round(rawPrice / 5) * 5);
+}
+
+// Worker isolate state (backed by env.HOLIK_KV when bound in Cloudflare)
+const memDb = {
+  users: [],
+  sessions: [],
+  customArticles: [],
+  announcement: null,
+};
+const memTokens = new Map();
+const memStep1 = new Map();
+const memAdminTokens = new Map();
+
+async function loadWorkerDb(env) {
+  if (env?.HOLIK_KV && typeof env.HOLIK_KV.get === 'function') {
+    try {
+      const raw = await env.HOLIK_KV.get('holik_db_v1', 'json');
+      if (raw && typeof raw === 'object') {
+        return {
+          users: Array.isArray(raw.users) ? raw.users : [],
+          sessions: Array.isArray(raw.sessions) ? raw.sessions : [],
+          customArticles: Array.isArray(raw.customArticles) ? raw.customArticles : [],
+          announcement: raw.announcement ?? null,
+        };
+      }
+    } catch {
+      // Fallback to memory
+    }
+  }
+  return memDb;
+}
+
+async function saveWorkerDb(env, db) {
+  memDb.users = db.users;
+  memDb.sessions = db.sessions;
+  memDb.customArticles = db.customArticles;
+  memDb.announcement = db.announcement;
+  if (env?.HOLIK_KV && typeof env.HOLIK_KV.put === 'function') {
+    try {
+      await env.HOLIK_KV.put('holik_db_v1', JSON.stringify(db));
+    } catch {
+      // Ignore KV write error
+    }
+  }
+}
+
 function jsonResponse(body, status = 200) {
   return new Response(JSON.stringify(body), {
     status,
@@ -9,6 +66,94 @@ function jsonResponse(body, status = 200) {
       'Cache-Control': 'no-store',
     },
   });
+}
+
+function randomHex(bytesLen = 16) {
+  const bytes = new Uint8Array(bytesLen);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function hashPasswordEdge(password, saltHex) {
+  const salt = saltHex || randomHex(16);
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits(
+    { name: 'PBKDF2', salt: enc.encode(salt), iterations: 100000, hash: 'SHA-256' },
+    key,
+    256
+  );
+  const hex = Array.from(new Uint8Array(bits), (b) => b.toString(16).padStart(2, '0')).join('');
+  return `${salt}:${hex}`;
+}
+
+async function verifyPasswordEdge(password, stored) {
+  const parts = String(stored || '').split(':');
+  if (parts.length !== 2) return false;
+  const derived = await hashPasswordEdge(password, parts[0]);
+  return verifyAdminPassword(derived, stored);
+}
+
+function toPublicUser(u) {
+  return {
+    id: u.id,
+    username: u.username,
+    createdAt: u.createdAt,
+    klonks: u.klonks,
+    unlockedHolikIds: [...u.unlockedHolikIds],
+    activeHolikId: u.activeHolikId,
+    totalLogins: u.totalLogins,
+    lastLoginAt: u.lastLoginAt,
+  };
+}
+
+function extractBearerHeader(request) {
+  const auth = request.headers.get('Authorization') || '';
+  const m = auth.match(/^Bearer\s+(.+)$/i);
+  return m ? m[1].trim() : '';
+}
+
+function buildAdminOverviewEdge(db) {
+  const nowMs = Date.now();
+  const normalizedSessions = db.sessions.map((s) => {
+    const lastSeenMs = new Date(s.lastSeenAt).getTime();
+    const loginMs = new Date(s.loginAt).getTime();
+    const stillOnline = s.isActive && nowMs - lastSeenMs < ONLINE_IDLE_MS;
+    const dur = stillOnline ? Math.max(s.durationSeconds, Math.round((nowMs - loginMs) / 1000)) : s.durationSeconds;
+    return { ...s, isActive: stillOnline, durationSeconds: Math.max(0, dur) };
+  });
+  const users = db.users.map((u) => {
+    const userSessions = normalizedSessions.filter((s) => s.userId === u.id);
+    const activeSession = userSessions.find((s) => s.isActive);
+    const totalTimeSeconds = userSessions.reduce((acc, s) => acc + s.durationSeconds, 0);
+    return {
+      id: u.id,
+      username: u.username,
+      createdAt: u.createdAt,
+      klonks: u.klonks,
+      unlockedCount: u.unlockedHolikIds.length,
+      activeHolikId: u.activeHolikId,
+      totalLogins: u.totalLogins,
+      totalTimeSeconds,
+      lastLoginAt: u.lastLoginAt,
+      isOnline: Boolean(activeSession),
+      currentSessionSeconds: activeSession ? activeSession.durationSeconds : 0,
+      sessions: userSessions.slice(0, 25),
+    };
+  });
+  return {
+    stats: {
+      totalUsers: users.length,
+      onlineUsers: users.filter((u) => u.isOnline).length,
+      totalKlonksInEconomy: users.reduce((acc, u) => acc + u.klonks, 0),
+      totalSessions: normalizedSessions.length,
+      customArticlesCount: db.customArticles.length,
+    },
+    users,
+    recentSessions: normalizedSessions.slice(0, 60),
+    customArticles: db.customArticles,
+    announcement: db.announcement,
+  };
 }
 
 function buildHolikSystemInstruction(ctx) {
@@ -22,29 +167,27 @@ function buildHolikSystemInstruction(ctx) {
     ctx && Number.isFinite(Number(ctx.programLength))
       ? Math.max(0, Math.round(Number(ctx.programLength)))
       : 0;
+  const holikLabel =
+    ctx && typeof ctx.activeHolikName === 'string' && ctx.activeHolikName.trim()
+      ? ctx.activeHolikName.trim().slice(0, 60)
+      : 'חוליק זהוב';
 
   const stageBlock = ctx
     ? `\nמצב הבמה החי כרגע במעבדה (התייחס לנתונים אלה באופן טבעי, חי ומגוון כשרלוונטי בלי לחזור על נוסח קבוע):
 - כמות חוליקים על הבמה: ${safeCount}
-- פלטת צבעים פעילה: ${typeof ctx.paletteName === 'string' ? ctx.paletteName.slice(0, 40) : 'חול זהב'}
+- החוליק הנבחר מהתיבה: ${holikLabel}
 - עוצמת כבידה נוכחית: ${safeGravity.toFixed(2)} ${Math.abs(safeGravity) < 0.001 ? '(אפס כבידה!)' : safeGravity < 0 ? '(כבידה הפוכה — הם מרחפים לתקרה!)' : ''}
 - מצב תצוגה: ${ctx.creaturesMode ? 'חוליקים חיים עם עיניים עוקבות' : 'אבק זוהר'}
 - כלי פעיל: ${typeof ctx.activeTool === 'string' ? ctx.activeTool.slice(0, 40) : 'הוספה'}
 - פקודות ברצף קליקוד: ${safeProgLen}`
     : '';
 
-  return `אתה "חוליק AI" — חוקר חוליקים נלהב, שנון, מבריק וקצת אקסצנטרי, המנהל שיחה טבעית, חופשית ומגוונת בעברית בתוך אתר "קליקוד חוליקים".
+  return `אתה "חוליק AI" — חוקר חוליקים נלהב, שנון, מבריק וקצת אקסצנטרי, המנהל שיחה טבעית, חופשית ומגוונת בעברית בתוך אתר "מעבדת החוליקים".
 
 אישיות וסגנון דיבור:
 - דבר בעברית קולחת, חמה, יצירתית ומלאת הומור מדעי עדין — כאילו אתה מדען מאוהב במחקר החוליקים שלו במעבדה שלוש בלילה.
-- גוון את התשובות שלך! אל תחזור על תבניות קבועות או משפטי פתיחה זהים. התאם את האורך לשאלה: קצר וחד לשאלות מהירות, עשיר ומסקרן לשאלות עומק.
-- אתה מכיר היטב את כל מערכות האתר ויודע להפנות אליהן בטבעיות:
-  1. מעבדת החוליקים: הבמה המרכזית עם כלים בקיצורי מקשים 1–4 (הוספה, משיכה, דחייה, מערבולת), קווי אנרגיה והילות במצב משיכה/מערבולת, כפתורי פיצוץ, גשם, אפס כבידה ומחווני פיזיקה.
-  2. קליקוד (תכנות בקליקים): עורך בלוקים חזותי עם פקודות חוליקים, פיזיקה, לוגיקה (אם-אז, המתנה, חזרה), צלילים, תבניות השראה מוכנות, ושמירה/שיתוף תסריטים.
-  3. סריקת חוליקים (מעבדת מיקרוסקופ): מכשיר מעבדה מדעי עד פי 200x המסווג כל דגימה לאחד משלושת מיני החוליקים (חוליק זהב קלאסי, חוליק מערבולת חשמלי, וחוליק צללים נודד).
-  4. מאמרים והרצאות: מחקרים אקדמיים רשמיים-אבסורדיים וציטוטים מכנסים.
-  5. תולדות החוליקים: הכרוניקה העתיקה של שושלת החוליקים וקרבות האימה האפיים שלהם נגד מפלצות הפיקסל האפל.
-  6. משחקי חוליק: מיני-משחקי פיזיקה (שער החוליקים, לוכד החוליקים, קלע החוליק) כולל אתגר יומי מבוסס תאריך.
+- גוון את התשובות שלך! אל תחזור על תבניות קבועות או משפטי פתיחה זהים.
+- אתה מכיר היטב את כל מערכות האתר: מעבדת החוליקים (50 חוליקי פתיחה + 200 חוליקים לקנייה בקלונקים), קליקוד, מיקרוסקופ, 19 משחקים כולל מיינקראפט חוליקים, מאמרים ותולדות החוליקים.
 ${stageBlock}`;
 }
 
@@ -273,7 +416,6 @@ async function handleGeminiRequest(request, env) {
       return jsonResponse({ reply });
     }
 
-    // Generic Gemini content request passthrough (server-authenticated)
     if (!Array.isArray(body.contents) || body.contents.length === 0) {
       return jsonResponse(
         { error: 'INVALID_INPUT', message: 'חסרים תכנים (contents) או הודעה תקינה.' },
@@ -348,28 +490,324 @@ Allow: /
 Sitemap: https://hoolickslab.comploo-sh.workers.dev/sitemap.xml
 `;
 
+function verifyAdminPassword(candidate, expected) {
+  if (typeof candidate !== 'string' || typeof expected !== 'string') {
+    return false;
+  }
+  if (
+    !expected ||
+    expected === 'MY_ADMIN_PASSWORD' ||
+    expected === 'MY_ADMIN_PASSWORD_2' ||
+    !candidate
+  ) {
+    return false;
+  }
+  const encoder = new TextEncoder();
+  const a = encoder.encode(candidate);
+  const b = encoder.encode(expected);
+  const maxLen = Math.max(a.length, b.length);
+  let diff = a.length ^ b.length;
+  for (let i = 0; i < maxLen; i++) {
+    diff |= (a[i] ?? 0) ^ (b[i] ?? 0);
+  }
+  return diff === 0;
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (url.pathname === '/sitemap.xml' && (request.method === 'GET' || request.method === 'HEAD')) {
+    const p = url.pathname;
+
+    if (p === '/sitemap.xml' && (request.method === 'GET' || request.method === 'HEAD')) {
       return new Response(request.method === 'HEAD' ? null : SITEMAP_XML, {
         status: 200,
-        headers: {
-          'Content-Type': 'application/xml; charset=utf-8',
-          'Cache-Control': 'public, max-age=3600',
-        },
+        headers: { 'Content-Type': 'application/xml; charset=utf-8', 'Cache-Control': 'public, max-age=3600' },
       });
     }
-    if (url.pathname === '/robots.txt' && (request.method === 'GET' || request.method === 'HEAD')) {
+    if (p === '/robots.txt' && (request.method === 'GET' || request.method === 'HEAD')) {
       return new Response(request.method === 'HEAD' ? null : ROBOTS_TXT, {
         status: 200,
-        headers: {
-          'Content-Type': 'text/plain; charset=utf-8',
-          'Cache-Control': 'public, max-age=3600',
-        },
+        headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'public, max-age=3600' },
       });
     }
-    if (url.pathname === '/api/gemini' && request.method === 'POST') {
+
+    if (p === '/api/public-content' && request.method === 'GET') {
+      const db = await loadWorkerDb(env);
+      return jsonResponse({ customArticles: db.customArticles, announcement: db.announcement });
+    }
+
+    if (p === '/api/auth/register' && request.method === 'POST') {
+      const body = await request.json().catch(() => ({}));
+      const username = typeof body.username === 'string' ? body.username.trim() : '';
+      const password = typeof body.password === 'string' ? body.password : '';
+      if (username.length < 2 || username.length > 24 || password.length < 4) {
+        return jsonResponse({ ok: false, message: 'שם משתמש (2-24 תווים) וסיסמה (4+ תווים) נדרשים.' }, 400);
+      }
+      const db = await loadWorkerDb(env);
+      if (db.users.some((u) => u.usernameLower === username.toLowerCase())) {
+        return jsonResponse({ ok: false, message: 'שם המשתמש הזה כבר תפוס במעבדה.' }, 409);
+      }
+      const nowIso = new Date().toISOString();
+      const user = {
+        id: `usr_${randomHex(8)}`,
+        username,
+        usernameLower: username.toLowerCase(),
+        passwordHash: await hashPasswordEdge(password),
+        createdAt: nowIso,
+        klonks: 0,
+        unlockedHolikIds: [...STARTER_IDS],
+        activeHolikId: STARTER_IDS[0],
+        totalLogins: 1,
+        lastLoginAt: nowIso,
+      };
+      const session = {
+        id: `sess_${randomHex(8)}`,
+        userId: user.id,
+        username: user.username,
+        loginAt: nowIso,
+        lastSeenAt: nowIso,
+        logoutAt: null,
+        durationSeconds: 0,
+        isActive: true,
+      };
+      db.users.push(user);
+      db.sessions.unshift(session);
+      await saveWorkerDb(env, db);
+      const userToken = randomHex(24);
+      memTokens.set(userToken, { userId: user.id, sessionId: session.id, expiresAt: Date.now() + 7 * 86400_000 });
+      return jsonResponse({ ok: true, userToken, sessionId: session.id, user: toPublicUser(user) }, 201);
+    }
+
+    if (p === '/api/auth/login' && request.method === 'POST') {
+      const body = await request.json().catch(() => ({}));
+      const username = typeof body.username === 'string' ? body.username.trim() : '';
+      const password = typeof body.password === 'string' ? body.password : '';
+      const db = await loadWorkerDb(env);
+      const user = db.users.find((u) => u.usernameLower === username.toLowerCase());
+      if (!user || !(await verifyPasswordEdge(password, user.passwordHash))) {
+        return jsonResponse({ ok: false, message: 'שם משתמש או סיסמה שגויים.' }, 401);
+      }
+      const nowIso = new Date().toISOString();
+      user.totalLogins = (user.totalLogins || 0) + 1;
+      user.lastLoginAt = nowIso;
+      const session = {
+        id: `sess_${randomHex(8)}`,
+        userId: user.id,
+        username: user.username,
+        loginAt: nowIso,
+        lastSeenAt: nowIso,
+        logoutAt: null,
+        durationSeconds: 0,
+        isActive: true,
+      };
+      db.sessions.unshift(session);
+      await saveWorkerDb(env, db);
+      const userToken = randomHex(24);
+      memTokens.set(userToken, { userId: user.id, sessionId: session.id, expiresAt: Date.now() + 7 * 86400_000 });
+      return jsonResponse({ ok: true, userToken, sessionId: session.id, user: toPublicUser(user) });
+    }
+
+    if (p === '/api/auth/heartbeat' && request.method === 'POST') {
+      const body = await request.json().catch(() => ({}));
+      const token = extractBearerHeader(request) || (typeof body.token === 'string' ? body.token : '');
+      const info = memTokens.get(token);
+      if (!info) return jsonResponse({ ok: false }, 401);
+      const db = await loadWorkerDb(env);
+      const user = db.users.find((u) => u.id === info.userId);
+      const session = db.sessions.find((s) => s.id === info.sessionId);
+      if (!user) return jsonResponse({ ok: false }, 401);
+      if (session) {
+        const nowMs = Date.now();
+        session.lastSeenAt = new Date(nowMs).toISOString();
+        session.isActive = true;
+        session.durationSeconds = Math.max(0, Math.round((nowMs - new Date(session.loginAt).getTime()) / 1000));
+        await saveWorkerDb(env, db);
+      }
+      return jsonResponse({ ok: true, user: toPublicUser(user) });
+    }
+
+    if (p === '/api/auth/logout' && request.method === 'POST') {
+      const body = await request.json().catch(() => ({}));
+      const token = extractBearerHeader(request) || (typeof body.token === 'string' ? body.token : '');
+      const info = memTokens.get(token);
+      if (info) {
+        memTokens.delete(token);
+        const db = await loadWorkerDb(env);
+        const session = db.sessions.find((s) => s.id === info.sessionId);
+        if (session) {
+          const nowMs = Date.now();
+          session.lastSeenAt = new Date(nowMs).toISOString();
+          session.logoutAt = session.lastSeenAt;
+          session.isActive = false;
+          session.durationSeconds = Math.max(0, Math.round((nowMs - new Date(session.loginAt).getTime()) / 1000));
+          await saveWorkerDb(env, db);
+        }
+      }
+      return jsonResponse({ ok: true });
+    }
+
+    if (p === '/api/user/reward' && request.method === 'POST') {
+      const token = extractBearerHeader(request);
+      const info = memTokens.get(token);
+      if (!info) return jsonResponse({ ok: false, message: 'נדרשת התחברות.' }, 401);
+      const body = await request.json().catch(() => ({}));
+      const level = Math.max(1, Math.floor(Number(body.clearedLevel || 1)));
+      const earned = 5 + Math.floor((level - 1) / 3) * 3;
+      const db = await loadWorkerDb(env);
+      const user = db.users.find((u) => u.id === info.userId);
+      if (!user) return jsonResponse({ ok: false }, 401);
+      user.klonks = (user.klonks || 0) + earned;
+      await saveWorkerDb(env, db);
+      return jsonResponse({ ok: true, earned, user: toPublicUser(user) });
+    }
+
+    if (p === '/api/user/buy-holik' && request.method === 'POST') {
+      const token = extractBearerHeader(request);
+      const info = memTokens.get(token);
+      if (!info) return jsonResponse({ ok: false, message: 'נדרשת התחברות.' }, 401);
+      const body = await request.json().catch(() => ({}));
+      const holikId = String(body.holikId || '');
+      const price = getShopHolikPrice(holikId);
+      if (price === null) return jsonResponse({ ok: false, message: 'חוליק לא נמצא בחנות.' }, 404);
+      const db = await loadWorkerDb(env);
+      const user = db.users.find((u) => u.id === info.userId);
+      if (!user) return jsonResponse({ ok: false }, 401);
+      if (user.unlockedHolikIds.includes(holikId)) {
+        return jsonResponse({ ok: false, message: 'החוליק כבר בתיבה.' }, 400);
+      }
+      if (user.klonks < price) {
+        return jsonResponse({ ok: false, message: 'אין מספיק קלונקים.' }, 400);
+      }
+      user.klonks -= price;
+      user.unlockedHolikIds.push(holikId);
+      user.activeHolikId = holikId;
+      await saveWorkerDb(env, db);
+      return jsonResponse({ ok: true, user: toPublicUser(user) });
+    }
+
+    if (p === '/api/user/equip-holik' && request.method === 'POST') {
+      const token = extractBearerHeader(request);
+      const info = memTokens.get(token);
+      if (!info) return jsonResponse({ ok: false, message: 'נדרשת התחברות.' }, 401);
+      const body = await request.json().catch(() => ({}));
+      const holikId = String(body.holikId || '');
+      const db = await loadWorkerDb(env);
+      const user = db.users.find((u) => u.id === info.userId);
+      if (!user || !user.unlockedHolikIds.includes(holikId)) {
+        return jsonResponse({ ok: false, message: 'אין הרשאה.' }, 403);
+      }
+      user.activeHolikId = holikId;
+      await saveWorkerDb(env, db);
+      return jsonResponse({ ok: true, user: toPublicUser(user) });
+    }
+
+    if (p === '/api/admin-check-step1' && request.method === 'POST') {
+      const body = await request.json().catch(() => ({}));
+      const submitted1 = typeof body.password1 === 'string' ? body.password1 : '';
+      const expected1 = typeof env?.ADMIN_PASSWORD === 'string' ? env.ADMIN_PASSWORD : '';
+      if (verifyAdminPassword(submitted1, expected1)) {
+        const step1Token = randomHex(20);
+        memStep1.set(step1Token, Date.now() + 180_000);
+        return jsonResponse({ matched: true, step1Token });
+      }
+      return jsonResponse({ matched: false });
+    }
+
+    if (p === '/api/admin-verify' && request.method === 'POST') {
+      const body = await request.json().catch(() => ({}));
+      const step1Token = typeof body.step1Token === 'string' ? body.step1Token : '';
+      const submitted1 = typeof body.password1 === 'string' ? body.password1 : '';
+      const submitted2 = typeof body.password2 === 'string' ? body.password2 : '';
+      const expected1 = typeof env?.ADMIN_PASSWORD === 'string' ? env.ADMIN_PASSWORD : '';
+      const expected2 = typeof env?.ADMIN_PASSWORD_2 === 'string' ? env.ADMIN_PASSWORD_2 : '';
+
+      let step1Valid = false;
+      if (step1Token) {
+        const exp = memStep1.get(step1Token);
+        memStep1.delete(step1Token);
+        step1Valid = Boolean(exp && Date.now() <= exp);
+      } else {
+        step1Valid = verifyAdminPassword(submitted1, expected1);
+      }
+      if (!step1Valid || !verifyAdminPassword(submitted2, expected2)) {
+        return jsonResponse({ ok: false, error: 'UNAUTHORIZED' }, 401);
+      }
+      const adminToken = randomHex(24);
+      memAdminTokens.set(adminToken, Date.now() + 3600_000);
+      return jsonResponse({ ok: true, adminToken }, 200);
+    }
+
+    if (p.startsWith('/api/admin/')) {
+      const token = extractBearerHeader(request);
+      const exp = memAdminTokens.get(token);
+      if (!exp || Date.now() > exp) {
+        return jsonResponse({ ok: false, message: 'נדרשת גישת מנהל.' }, 401);
+      }
+      const db = await loadWorkerDb(env);
+      if (p === '/api/admin/overview' && request.method === 'GET') {
+        return jsonResponse(buildAdminOverviewEdge(db));
+      }
+      if (p === '/api/admin/articles' && request.method === 'POST') {
+        const body = await request.json().catch(() => ({}));
+        const title = String(body.title || '').trim();
+        const abstract = String(body.abstract || '').trim();
+        if (!title || !abstract) return jsonResponse({ ok: false, message: 'חסרה כותרת או תקציר.' }, 400);
+        const article = {
+          id: `admin-art-${randomHex(6)}`,
+          title,
+          author: String(body.author || 'הנהלת מעבדת החוליקים').trim(),
+          institution: String(body.institution || 'המכון הממלכתי לחוליקולוגיה').trim(),
+          year: String(body.year || new Date().getFullYear()),
+          journal: 'פרסום רשמי — מועצת החוליקים העליונה',
+          doi: `10.9901/holik.${Date.now().toString().slice(-6)}`,
+          abstract,
+          methodology: String(body.methodology || 'תצפית ישירה במעבדת החוליקים.').trim(),
+          findings: String(body.findings || 'עלייה בתפוקת הקלונקים.').trim(),
+          conclusions: String(body.conclusions || 'המחקר פורסם לציבור החוקרים.').trim(),
+          createdAt: new Date().toISOString(),
+          createdBy: 'מנהל רשמי',
+        };
+        db.customArticles.unshift(article);
+        await saveWorkerDb(env, db);
+        return jsonResponse({ ok: true, article, overview: buildAdminOverviewEdge(db) }, 201);
+      }
+      if (p.startsWith('/api/admin/articles/') && request.method === 'DELETE') {
+        const id = p.replace('/api/admin/articles/', '');
+        db.customArticles = db.customArticles.filter((a) => a.id !== id);
+        await saveWorkerDb(env, db);
+        return jsonResponse({ ok: true, overview: buildAdminOverviewEdge(db) });
+      }
+      if (p === '/api/admin/announcement' && request.method === 'POST') {
+        const body = await request.json().catch(() => ({}));
+        const message = String(body.message || '').trim().slice(0, 280);
+        db.announcement = message ? { message, updatedAt: new Date().toISOString() } : null;
+        await saveWorkerDb(env, db);
+        return jsonResponse({ ok: true, overview: buildAdminOverviewEdge(db) });
+      }
+      if (p.startsWith('/api/admin/users/') && request.method === 'DELETE') {
+        const id = p.replace('/api/admin/users/', '');
+        db.users = db.users.filter((u) => u.id !== id);
+        db.sessions = db.sessions.filter((s) => s.userId !== id);
+        await saveWorkerDb(env, db);
+        return jsonResponse({ ok: true, overview: buildAdminOverviewEdge(db) });
+      }
+      if (p.startsWith('/api/admin/users/') && p.endsWith('/adjust') && request.method === 'POST') {
+        const id = p.replace('/api/admin/users/', '').replace('/adjust', '');
+        const user = db.users.find((u) => u.id === id);
+        if (!user) return jsonResponse({ ok: false }, 404);
+        const body = await request.json().catch(() => ({}));
+        if (typeof body.deltaKlonks === 'number' && Number.isFinite(body.deltaKlonks)) {
+          user.klonks = Math.max(0, user.klonks + Math.round(body.deltaKlonks));
+        }
+        if (typeof body.grantHolikId === 'string' && getShopHolikPrice(body.grantHolikId) !== null) {
+          if (!user.unlockedHolikIds.includes(body.grantHolikId)) user.unlockedHolikIds.push(body.grantHolikId);
+        }
+        await saveWorkerDb(env, db);
+        return jsonResponse({ ok: true, overview: buildAdminOverviewEdge(db) });
+      }
+    }
+
+    if (p === '/api/gemini' && request.method === 'POST') {
       return handleGeminiRequest(request, env);
     }
     return env.ASSETS.fetch(request);

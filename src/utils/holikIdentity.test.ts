@@ -30,16 +30,19 @@ import {
   computeSlingshotVelocity,
   createEmptyLeaderboard,
   createSeededRng,
+  EXTRA_4_GAMES,
   formatShareScoreText,
   GAME_CATALOG,
   generatePortalLayout,
   generateSlingshotLayout,
   getDailyChallengeDateKey,
   loadDailyLeaderboard,
+  MAIN_15_GAMES,
   recordLeaderboardRun,
   sanitizeLeaderboard,
 } from './holikGames';
 import { ACADEMIC_ARTICLES } from '../data/articles';
+import { verifyAdminPassword, verifyTwoAdminPasswords } from './adminVerify';
 
 test('generateHolikIdentity assigns one of 3 species, unique individual subspecies, Latin name, and fixed ageDays', () => {
   const a = generateHolikIdentity(1, 0.1234);
@@ -315,7 +318,9 @@ test('advanceParticleTrail bounds point history and retracts cleanly when partic
 });
 
 test('holikGames leaderboard tracks personal bests, sorts top 5, and sanitizes corrupted storage', () => {
-  assert.equal(GAME_CATALOG.length, 3);
+  assert.equal(MAIN_15_GAMES.length, 15);
+  assert.equal(EXTRA_4_GAMES.length, 4);
+  assert.equal(GAME_CATALOG.length, 19);
   let board = createEmptyLeaderboard();
   const r1 = recordLeaderboardRun(board, 'catcher', 120, 1, '08.12');
   assert.equal(r1.isNewRecord, true);
@@ -412,6 +417,31 @@ test('bounceParticleOffSegment handles exact-center contact and loadDailyLeaderb
   assert.equal(rolledOver.dateKey, '2026-12-11');
   assert.equal(rolledOver.entries.portal.bestScore, 0);
   assert.equal(rolledOver.entries.portal.topRuns.length, 0);
+});
+
+test('verifyAdminPassword matches exact password and rejects empty, mismatched, or placeholder secrets', () => {
+  assert.equal(verifyAdminPassword('s3cr3t-H0lik!', 's3cr3t-H0lik!'), true);
+  assert.equal(verifyAdminPassword('סיסמה-עברית-123', 'סיסמה-עברית-123'), true);
+  assert.equal(verifyAdminPassword('s3cr3t-H0lik', 's3cr3t-H0lik!'), false);
+  assert.equal(verifyAdminPassword('s3cr3t-H0lik! ', 's3cr3t-H0lik!'), false);
+  assert.equal(verifyAdminPassword('wrong', 's3cr3t-H0lik!'), false);
+  assert.equal(verifyAdminPassword('', ''), false);
+  assert.equal(verifyAdminPassword('MY_ADMIN_PASSWORD', 'MY_ADMIN_PASSWORD'), false);
+  assert.equal(verifyAdminPassword(null, 's3cr3t-H0lik!'), false);
+  assert.equal(verifyAdminPassword('pass', undefined), false);
+});
+
+test('verifyTwoAdminPasswords requires both configured secrets to match in order without short-circuiting', () => {
+  assert.equal(verifyTwoAdminPasswords('first-pass', 'second-pass', 'first-pass', 'second-pass'), true);
+  assert.equal(verifyTwoAdminPasswords('first-pass', 'wrong', 'first-pass', 'second-pass'), false);
+  assert.equal(verifyTwoAdminPasswords('wrong', 'second-pass', 'first-pass', 'second-pass'), false);
+  assert.equal(verifyTwoAdminPasswords('second-pass', 'first-pass', 'first-pass', 'second-pass'), false);
+  assert.equal(verifyTwoAdminPasswords('first-pass', '', 'first-pass', 'second-pass'), false);
+  assert.equal(
+    verifyTwoAdminPasswords('first-pass', 'MY_ADMIN_PASSWORD_2', 'first-pass', 'MY_ADMIN_PASSWORD_2'),
+    false
+  );
+  assert.equal(verifyTwoAdminPasswords('first-pass', 'second-pass', 'first-pass', ''), false);
 });
 
 

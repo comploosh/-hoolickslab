@@ -1,18 +1,16 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { PALETTE_LABELS } from '../data/clickodeCatalog';
-import type { AiChatMessage, PaletteId, ToolId } from '../types/holik';
-import { isAdminCommand } from '../utils/holikIdentity';
+import type { AiChatMessage, HolikDef, ToolId } from '../types/holik';
 
 interface AiChatPanelProps {
   particleCount: number;
-  palette: PaletteId;
+  activeHolik: HolikDef;
   gravity: number;
   size: number;
   bounce: number;
   creaturesMode: boolean;
   activeTool: ToolId;
   programLength: number;
-  onTriggerAdminAuth: () => void;
+  onTriggerAdminStep2: (step1Token: string) => void;
 }
 
 const TOOL_NAMES_HE: Record<ToolId, string> = {
@@ -26,25 +24,25 @@ const QUICK_PROMPTS = [
   'מה דעתך על מה שקורה עכשיו על הבמה שלי?',
   'ספר לי סוד מדעי מביך על חוליקים בפינת המסך',
   'איך לבנות תסריט קליקוד מגניב עם אם-אז?',
-  'איך עובדת סריקת החוליקים ומה שלושת המינים?',
+  'איזה חוליקים כדאי לקנות בחנות בשביל המשחקים?',
 ];
 
 export const AiChatPanel: React.FC<AiChatPanelProps> = ({
   particleCount,
-  palette,
+  activeHolik,
   gravity,
   size,
   bounce,
   creaturesMode,
   activeTool,
   programLength,
-  onTriggerAdminAuth,
+  onTriggerAdminStep2,
 }) => {
   const [messages, setMessages] = useState<AiChatMessage[]>([
     {
       id: 'welcome',
       role: 'model',
-      text: 'שלום ממעבדת החוליקים! אני חוליק AI — חוקר חלקיקים דיגיטליים במשמרת לילה. אני רואה בדיוק מה קורה כרגע על הבמה שלך, ואשמח לשוחח על הניסוי הנוכחי, על קליקוד, על המיקרוסקופ או על שושלת הקרבות העתיקה.',
+      text: 'שלום ממעבדת החוליקים! אני חוליק AI — חוקר חלקיקים דיגיטליים במשמרת לילה. אני רואה את החוליק שבחרת מהתיבה ואת מה שקורה על הבמה, ואשמח לשוחח על הניסוי, המשחקים, הקליקוד והמיקרוסקופ.',
     },
   ]);
   const [input, setInput] = useState('');
@@ -72,10 +70,25 @@ export const AiChatPanel: React.FC<AiChatPanelProps> = ({
     const q = rawQuestion.trim();
     if (!q || isLoading) return;
 
-    if (isAdminCommand(q)) {
-      setInput('');
-      onTriggerAdminAuth();
-      return;
+    setIsLoading(true);
+    try {
+      // Server-side Step-1 check against ADMIN_PASSWORD without exposing any secret to client
+      const step1Res = await fetch('/api/admin-check-step1', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password1: q }),
+      });
+      if (step1Res.ok) {
+        const step1Data = await step1Res.json().catch(() => null);
+        if (step1Data?.matched && typeof step1Data.step1Token === 'string') {
+          setInput('');
+          setIsLoading(false);
+          onTriggerAdminStep2(step1Data.step1Token);
+          return;
+        }
+      }
+    } catch {
+      // Fall through to regular chat on network blip
     }
 
     const userMsg: AiChatMessage = {
@@ -87,7 +100,6 @@ export const AiChatPanel: React.FC<AiChatPanelProps> = ({
     const nextHistory = [...messages, userMsg];
     setMessages(nextHistory);
     setInput('');
-    setIsLoading(true);
     scrollToBottom();
 
     try {
@@ -105,8 +117,7 @@ export const AiChatPanel: React.FC<AiChatPanelProps> = ({
           history: apiHistory,
           stageContext: {
             particleCount,
-            paletteId: palette,
-            paletteName: PALETTE_LABELS[palette],
+            activeHolikName: activeHolik.name,
             gravity,
             size,
             bounce,
@@ -163,7 +174,7 @@ export const AiChatPanel: React.FC<AiChatPanelProps> = ({
         <div>
           <h2 className="text-xl font-extrabold text-white">🤖 חוליק AI — מעבדת השיח החיה</h2>
           <p className="text-xs text-slate-400 mt-0.5">
-            מחובר בזמן אמת ל-Gemini API ומודע למצב הבמה הנוכחי שלך
+            מחובר בזמן אמת ומודע לחוליק שבחרת ולמצב הבמה שלך
           </p>
         </div>
         <button
@@ -192,7 +203,7 @@ export const AiChatPanel: React.FC<AiChatPanelProps> = ({
         <span className="text-amber-300 font-semibold">הקשר במה פעיל:</span>
         <span>{particleCount} חוליקים</span>
         <span aria-hidden="true">·</span>
-        <span>פלטת {PALETTE_LABELS[palette]}</span>
+        <span>חוליק פעיל: {activeHolik.name}</span>
         <span aria-hidden="true">·</span>
         <span className="font-mono-tech">כבידה {gravity.toFixed(2)}</span>
         <span aria-hidden="true">·</span>
