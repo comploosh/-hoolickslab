@@ -17,10 +17,10 @@ interface HeaderProps {
 const NAV_ITEMS: { id: TabId; label: string }[] = [
   { id: 'sandbox', label: 'מעבדת החוליקים' },
   { id: 'clickode', label: 'קליקוד' },
-  { id: 'presets', label: 'עולמות מוכנים' },
-  { id: 'articles', label: 'מאמרים והרצאות' },
-  { id: 'microscope', label: 'סריקת חוליקים' },
-  { id: 'history', label: 'תולדות החוליקים' },
+  { id: 'presets', label: 'עולמות' },
+  { id: 'articles', label: 'מאמרים' },
+  { id: 'microscope', label: 'סריקה' },
+  { id: 'history', label: 'תולדות' },
   { id: 'games', label: 'משחקי חוליק 🎮' },
   { id: 'ai', label: 'חוליק AI ✨' },
 ];
@@ -28,8 +28,6 @@ const NAV_ITEMS: { id: TabId; label: string }[] = [
 export const Header: React.FC<HeaderProps> = ({
   activeTab,
   onSelectTab,
-  particleCount,
-  fps,
   isMuted,
   onToggleMute,
   currentUser,
@@ -38,15 +36,15 @@ export const Header: React.FC<HeaderProps> = ({
 }) => {
   return (
     <header className="glass-panel md:sticky md:top-0 z-30 border-b border-slate-800/80">
-      <div className="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div className="max-w-7xl mx-auto px-4 py-2.5 flex flex-wrap lg:flex-nowrap items-center justify-between gap-2.5">
         {/* Brand */}
-        <div className="flex items-center gap-3 shrink-0">
+        <div className="flex items-center gap-2 shrink-0">
           <div
             data-testid="brand-svg-logo"
-            className="w-10 h-10 rounded-xl bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-900 border border-amber-400/40 flex items-center justify-center shadow-lg shadow-amber-500/20 overflow-hidden shrink-0"
+            className="w-9 h-9 rounded-xl bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-900 border border-amber-400/40 flex items-center justify-center shadow-lg shadow-amber-500/20 overflow-hidden shrink-0"
           >
             <svg
-              className="w-9 h-9"
+              className="w-8 h-8"
               viewBox="0 0 64 64"
               fill="none"
               xmlns="http://www.w3.org/2000/svg"
@@ -86,38 +84,28 @@ export const Header: React.FC<HeaderProps> = ({
               <circle cx="33" cy="34" r="2.2" fill="#fb923c" />
             </svg>
           </div>
-          <div>
-            <span className="block text-xl sm:text-2xl font-extrabold tracking-tight bg-gradient-to-l from-amber-300 via-orange-300 to-indigo-300 bg-clip-text text-transparent whitespace-nowrap">
-              מעבדת החוליקים
-            </span>
-            <p className="text-xs text-slate-400 hidden xl:block">
-              לחץ, תכנת בקליקים והחיה נחילים של חוליקים על המסך
-            </p>
-          </div>
+          <span className="text-lg font-extrabold tracking-tight bg-gradient-to-l from-amber-300 via-orange-300 to-indigo-300 bg-clip-text text-transparent whitespace-nowrap">
+            מעבדת החוליקים
+          </span>
         </div>
 
         {/* Navigation */}
         <nav
           aria-label="ניווט ראשי"
-          className="flex flex-wrap items-center gap-1 bg-slate-900/90 p-1 rounded-xl border border-slate-800"
+          className="flex flex-wrap lg:flex-nowrap items-center gap-1 bg-slate-900/90 p-1 rounded-xl border border-slate-800 overflow-x-auto"
         >
           {NAV_ITEMS.map((item) => {
             const isActive = activeTab === item.id;
-            const isHistory = item.id === 'history';
             return (
               <button
                 key={item.id}
                 id={`tab-${item.id}`}
                 type="button"
                 onClick={() => onSelectTab(item.id)}
-                className={`px-2.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold transition whitespace-nowrap shrink-0 cursor-pointer ${
                   isActive
-                    ? isHistory
-                      ? 'bg-rose-500 text-white shadow'
-                      : 'bg-amber-500 text-slate-950 shadow'
-                    : isHistory
-                      ? 'text-rose-300 hover:text-white hover:bg-rose-950/60'
-                      : 'text-slate-300 hover:text-white hover:bg-slate-800'
+                    ? 'bg-amber-500 text-slate-950 shadow'
+                    : 'text-slate-300 hover:text-white hover:bg-slate-800'
                 }`}
               >
                 {item.label}
@@ -141,7 +129,7 @@ export const Header: React.FC<HeaderProps> = ({
           )}
         </nav>
 
-        {/* User Balance, Stats & Audio */}
+        {/* User Balance & Audio */}
         <div className="flex items-center gap-2 shrink-0">
           {currentUser && (
             <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-900/90 border border-amber-500/35 text-xs">
@@ -168,16 +156,6 @@ export const Header: React.FC<HeaderProps> = ({
               </button>
             </div>
           )}
-
-          <div className="hidden xl:flex items-center gap-2.5 px-3 py-1.5 rounded-xl bg-slate-900/80 border border-slate-800 text-xs font-mono-tech tabular-nums">
-            <span className="text-slate-400">
-              חוליקים: <strong id="stat-count" className="text-amber-300 font-bold">{particleCount}</strong>
-            </span>
-            <span className="text-slate-600">|</span>
-            <span className="text-slate-400">
-              <strong id="stat-fps" className="text-emerald-400 font-bold">{fps}</strong> FPS
-            </span>
-          </div>
 
           <button
             id="btn-mute"

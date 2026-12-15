@@ -76,13 +76,15 @@ const adminTokens = new Map<string, number>();
 let resolvedDataDir: string | null = null;
 let memoryDbFallback: StoredDb | null = null;
 
-function getSessionSecret(): string {
-  return (
-    process.env.SESSION_SECRET ||
-    process.env.ADMIN_PASSWORD ||
-    process.env.ADMIN_PASSWORD_2 ||
-    'holikslab-session-hmac-2026'
-  );
+const RUNTIME_FALLBACK_SESSION_SECRET = crypto.randomBytes(32).toString('hex');
+
+export function getSessionSecret(): string {
+  const configured =
+    typeof process.env.SESSION_SECRET === 'string' ? process.env.SESSION_SECRET.trim() : '';
+  if (configured && configured !== 'MY_SESSION_SECRET') {
+    return configured;
+  }
+  return RUNTIME_FALLBACK_SESSION_SECRET;
 }
 
 function signPayload(payloadObj: unknown): string {

@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import {
   computeProximityLinks,
   decodeBase64Utf8,
@@ -9,7 +10,6 @@ import {
   generateHolikIdentity,
   getHolikSpeciesInfo,
   HOLIK_SPECIES,
-  isAdminCommand,
   sanitizeClickodeProgram,
   sanitizeSavedScripts,
 } from './holikIdentity';
@@ -43,6 +43,13 @@ import {
 } from './holikGames';
 import { ACADEMIC_ARTICLES } from '../data/articles';
 import { verifyAdminPassword, verifyTwoAdminPasswords } from './adminVerify';
+import {
+  consumeStep1Token,
+  getSessionSecret,
+  issueAdminToken,
+  issueStep1Token,
+  verifyAdminBearerToken,
+} from './serverStore';
 
 test('generateHolikIdentity assigns one of 3 species, unique individual subspecies, Latin name, and fixed ageDays', () => {
   const a = generateHolikIdentity(1, 0.1234);
@@ -293,14 +300,6 @@ test('parseArticlesFromDocText handles CRLF line endings and leading spaces befo
   assert.equal(parsed[0].abstract, 'תקציר תקין.');
 });
 
-test('isAdminCommand matches only the exact admin trigger phrase', () => {
-  assert.equal(isAdminCommand('admin==2014819'), true);
-  assert.equal(isAdminCommand('  admin==2014819  '), true);
-  assert.equal(isAdminCommand('admin==0000'), false);
-  assert.equal(isAdminCommand('שלום חוליק AI'), false);
-  assert.equal(isAdminCommand(''), false);
-});
-
 test('advanceParticleTrail bounds point history and retracts cleanly when particle stops', () => {
   const maxPts = getTrailMaxPoints(3);
   let trail = advanceParticleTrail(undefined, 10, 10, 0, 5, maxPts);
@@ -444,4 +443,59 @@ test('verifyTwoAdminPasswords requires both configured secrets to match in order
   assert.equal(verifyTwoAdminPasswords('first-pass', 'second-pass', 'first-pass', ''), false);
 });
 
+test('getSessionSecret reads SESSION_SECRET from env or uses strong CSPRNG runtime secret without hardcoded fallback', () => {
+  const prevSecret = process.env.SESSION_SECRET;
+  const prevAdmin1 = process.env.ADMIN_PASSWORD;
+  const prevAdmin2 = process.env.ADMIN_PASSWORD_2;
+
+  try {
+    delete process.env.SESSION_SECRET;
+    process.env.ADMIN_PASSWORD = 'admin-pass-example-1';
+    process.env.ADMIN_PASSWORD_2 = 'admin-pass-example-2';
+
+    const fallback1 = getSessionSecret();
+    const fallback2 = getSessionSecret();
+    assert.equal(fallback1, fallback2);
+    assert.match(fallback1, /^[0-9a-f]{64}$/);
+    assert.notEqual(fallback1, 'holikslab-session-hmac-2026');
+    assert.notEqual(fallback1, process.env.ADMIN_PASSWORD);
+    assert.notEqual(fallback1, process.env.ADMIN_PASSWORD_2);
+
+    // Placeholder value must also fall back to the random in-memory secret
+    process.env.SESSION_SECRET = 'MY_SESSION_SECRET';
+    assert.equal(getSessionSecret(), fallback1);
+
+    // Whitespace-only value must also fall back to the random in-memory secret
+    process.env.SESSION_SECRET = '   ';
+    assert.equal(getSessionSecret(), fallback1);
+
+    // Explicit SESSION_SECRET takes precedence
+    process.env.SESSION_SECRET = '  prod-session-hmac-key-999  ';
+    assert.equal(getSessionSecret(), 'prod-session-hmac-key-999');
+
+    // Step 1 and admin bearer tokens verify cleanly and reject forged tokens signed with legacy literal
+    const step1 = issueStep1Token();
+    assert.equal(consumeStep1Token(step1), true);
+
+    const adminTok = issueAdminToken();
+    assert.equal(verifyAdminBearerToken(adminTok), true);
+
+    const forgedPayloadB64 = Buffer.from(
+      JSON.stringify({ kind: 'admin', n: 'forged', exp: Date.now() + 60_000 }),
+      'utf8'
+    ).toString('base64url');
+    const forgedSig = crypto
+      .createHmac('sha256', 'holikslab-session-hmac-2026')
+      .update(forgedPayloadB64)
+      .digest('base64url');
+    assert.equal(verifyAdminBearerToken(`${forgedPayloadB64}.${forgedSig}`), false);
+  } finally {
+    if (prevSecret === undefined) delete process.env.SESSION_SECRET;
+    else process.env.SESSION_SECRET = prevSecret;
+    if (prevAdmin1 === undefined) delete process.env.ADMIN_PASSWORD;
+    else process.env.ADMIN_PASSWORD = prevAdmin1;
+    if (prevAdmin2 === undefined) delete process.env.ADMIN_PASSWORD_2;
+    else process.env.ADMIN_PASSWORD_2 = prevAdmin2;
+  }
+});
 

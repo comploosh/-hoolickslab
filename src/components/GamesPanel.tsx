@@ -15,6 +15,7 @@ import {
   DEFAULT_SITE_URL,
   EXTRA_4_GAMES,
   formatShareScoreText,
+  GAME_CATALOG,
   generatePortalLayout,
   generateSlingshotLayout,
   getDailyChallengeDateKey,
@@ -31,6 +32,7 @@ import {
   saveLeaderboard,
 } from '../utils/holikGames';
 import { drawStyledHolik } from '../utils/holikRenderer';
+import { getScaledCanvasCoords, getSideMoreGames } from '../utils/miniGamesLogic';
 import { GameIcon } from './GameIcon';
 import { HolikAvatar } from './HolikAvatar';
 import { MinecraftHolikGame } from './MinecraftHolikGame';
@@ -118,6 +120,7 @@ interface SlingshotProjectile {
   trail: { x: number; y: number }[];
   bounces: number;
   idleFrames: number;
+  flightFrames: number;
 }
 
 interface HudSnapshot {
@@ -433,6 +436,8 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
         height,
         mode === 'daily' ? dailyDateKey : null
       );
+      eng.portalHoliks = [];
+      eng.spawnTimer = 350;
       eng.portalX = layout.portalX;
       eng.portalY = layout.portalY;
       eng.portalR = layout.portalR;
@@ -502,7 +507,12 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
 
   const recordExternalRun = useCallback(
     (gameId: HolikGameId, finalScore: number, finalLevel: number, finalize = true) => {
-      setHud((h) => ({ ...h, score: Math.floor(finalScore), level: finalLevel }));
+      const nextScore = Math.floor(finalScore);
+      setHud((h) =>
+        h.score === nextScore && h.level === finalLevel
+          ? h
+          : { ...h, score: nextScore, level: finalLevel }
+      );
       if (!finalize || finalScore <= 0) return;
       const mode = gameModeRef.current;
       const cleanName = playerNameRef.current.trim() || 'חוקר חוליקים';
@@ -918,6 +928,14 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
             ctx.restore();
           }
 
+          const dxPortal = eng.portalX - h.x;
+          const dyPortal = eng.portalY - h.y;
+          const distPortal = Math.hypot(dxPortal, dyPortal);
+          if (buffs.magnetBonusPx > 0 && distPortal > 1 && distPortal < eng.portalR + 85 + buffs.magnetBonusPx) {
+            h.vx += (dxPortal / distPortal) * 0.09 * dt;
+            h.vy += (dyPortal / distPortal) * 0.09 * dt;
+          }
+
           drawStyledHolik(
             ctx,
             { x: h.x, y: h.y, r: h.r + 1.5, vx: h.vx, vy: h.vy, seed: i },
@@ -942,7 +960,7 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
             continue;
           }
 
-          if (Math.hypot(h.x - eng.portalX, h.y - eng.portalY) < eng.portalR + h.r * 0.6) {
+          if (distPortal < eng.portalR + h.r * 0.6) {
             const bounceBonus = 1 + Math.min(3, h.bounces) * 0.5;
             const gained = Math.round(15 * eng.level * bounceBonus * buffs.scoreMult);
             eng.score += gained;
@@ -1269,8 +1287,9 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
           ctx.restore();
         }
 
-        if (eng.projectile) {
+          if (eng.projectile) {
           const pr = eng.projectile;
+          pr.flightFrames += dt;
           pr.vy += 0.28 * dt;
           pr.vx *= Math.pow(0.996, dt);
           pr.vy *= Math.pow(0.996, dt);
@@ -1314,6 +1333,7 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
           if (bRes.hit) {
             pr.vx = bRes.vx;
             pr.vy = bRes.vy;
+            pr.bounces += 1;
             spawnSparks(pr.x, pr.y, '#818cf8', 8);
             playTone(390, 0.05, 'sine', 0.04);
           }
@@ -1400,7 +1420,7 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
             } else {
               pr.idleFrames = 0;
             }
-            if (pr.idleFrames > 14 || pr.bounces > 8) {
+            if (pr.idleFrames > 14 || pr.bounces > 8 || pr.flightFrames > 260) {
               eng.projectile = null;
               if (eng.shots <= 0) {
                 ctx.restore();
@@ -1452,18 +1472,35 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
       ctx.restore();
 
       hudSyncAccum += dtMs;
-      if (hudSyncAccum >= 80) {
+      if (hudSyncAccum >= 100) {
         hudSyncAccum = 0;
-        setHud({
-          score: eng.score,
-          level: eng.level,
-          combo: eng.combo,
-          lives: eng.lives,
-          timeLeft: Math.ceil(eng.timeLeft),
-          shots: eng.shots,
-          portalProgress: eng.portalProgress,
-          portalQuota: eng.portalQuota,
-          magnetActive: eng.magnetTimer > 0,
+        const nextTime = Math.ceil(eng.timeLeft);
+        const nextMagnet = eng.magnetTimer > 0;
+        setHud((prev) => {
+          if (
+            prev.score === eng.score &&
+            prev.level === eng.level &&
+            prev.combo === eng.combo &&
+            prev.lives === eng.lives &&
+            prev.timeLeft === nextTime &&
+            prev.shots === eng.shots &&
+            prev.portalProgress === eng.portalProgress &&
+            prev.portalQuota === eng.portalQuota &&
+            prev.magnetActive === nextMagnet
+          ) {
+            return prev;
+          }
+          return {
+            score: eng.score,
+            level: eng.level,
+            combo: eng.combo,
+            lives: eng.lives,
+            timeLeft: nextTime,
+            shots: eng.shots,
+            portalProgress: eng.portalProgress,
+            portalQuota: eng.portalQuota,
+            magnetActive: nextMagnet,
+          };
         });
       }
 
@@ -1476,7 +1513,8 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
 
   const getPointerCoords = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
-    return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+    const { width, height } = stageSizeRef.current;
+    return getScaledCanvasCoords(e.clientX, e.clientY, rect, width, height);
   };
 
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -1540,11 +1578,14 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
       eng.dragStart = null;
       eng.dragCurr = null;
     } else if (selectedGame === 'slingshot' && eng.slingPulling) {
+      const buffs = aggregateGameBuffs(activeHolikRef.current, 'slingshot');
       const pull = computeSlingshotVelocity(
         eng.slingAnchorX,
         eng.slingAnchorY,
         eng.slingPullX,
-        eng.slingPullY
+        eng.slingPullY,
+        95,
+        0.165 * Math.min(1.3, buffs.powerMult)
       );
       eng.slingPulling = false;
       eng.slingPullX = eng.slingAnchorX;
@@ -1563,6 +1604,7 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
           trail: [],
           bounces: 0,
           idleFrames: 0,
+          flightFrames: 0,
         };
         playTone(620, 0.09, 'triangle', 0.07);
       }
@@ -1768,7 +1810,7 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
             </div>
 
             {/* Corner Button: עוד משחקים (4) */}
-            <div className="relative z-40">
+            <div>
               <button
                 id="btn-extra-games"
                 type="button"
@@ -1788,73 +1830,71 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
                   {EXTRA_4_GAMES.length}
                 </span>
               </button>
-
-              {showExtraGames && (
-                <div
-                  id="extra-games-popover"
-                  className="absolute left-0 top-full mt-2 z-50 w-72 sm:w-80 rounded-2xl border border-indigo-400/50 bg-slate-950/95 backdrop-blur-md p-3.5 shadow-2xl shadow-black/80 space-y-3"
-                >
-                  <div className="flex items-center justify-between border-b border-slate-800 pb-2">
-                    <span className="text-xs font-extrabold text-indigo-200">
-                      עוד 4 משחקי בונוס מהירים
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setShowExtraGames(false)}
-                      className="text-xs text-slate-400 hover:text-white px-1.5 py-0.5 rounded cursor-pointer"
-                    >
-                      ✕
-                    </button>
-                  </div>
-                  <div className="grid grid-cols-2 gap-2.5">
-                    {EXTRA_4_GAMES.map((item) => {
-                      const hasBoost = getHolikAbilitiesForGame(activeHolik, item.id).length > 0;
-                      const best = currentBoards[item.id]?.bestScore ?? 0;
-                      return (
-                        <button
-                          key={item.id}
-                          id={`game-card-${item.id}`}
-                          type="button"
-                          onClick={() => handleEnterGame(item.id)}
-                          className="group relative aspect-square rounded-2xl border border-slate-800 hover:border-indigo-400/70 bg-slate-900/90 hover:bg-slate-800/90 p-2.5 flex flex-col items-center justify-between text-center transition cursor-pointer"
-                        >
-                          {hasBoost && (
-                            <span
-                              title="החוליק שלך נותן בונוס במשחק הזה!"
-                              className="absolute top-1.5 right-1.5 text-[10px] font-bold text-emerald-300"
-                            >
-                              ⚡
-                            </span>
-                          )}
-                          <div className="flex-1 flex items-center justify-center">
-                            <GameIcon
-                              gameId={item.id}
-                              className="w-12 h-12 transition-transform group-hover:scale-110"
-                            />
-                          </div>
-                          <div className="w-full space-y-0.5">
-                            <div className="text-[11px] font-extrabold text-white truncate">
-                              {item.title}
-                            </div>
-                            <div className="text-[10px] font-mono-tech tabular-nums text-amber-300/90">
-                              {best > 0 ? `שיא: ${best.toLocaleString('he-IL')}` : 'כניסה ◀'}
-                            </div>
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
             </div>
           </div>
+
+          {showExtraGames && (
+            <div
+              id="extra-games-popover"
+              className="rounded-2xl border border-indigo-400/45 bg-slate-950/95 p-4 shadow-xl space-y-3"
+            >
+              <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+                <span className="text-xs sm:text-sm font-extrabold text-indigo-200">
+                  עוד 4 משחקים מהירים
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowExtraGames(false)}
+                  className="text-xs text-slate-400 hover:text-white px-2 py-1 rounded-lg bg-slate-900 cursor-pointer"
+                >
+                  סגור ✕
+                </button>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                {EXTRA_4_GAMES.map((item) => {
+                  const hasBoost = getHolikAbilitiesForGame(activeHolik, item.id).length > 0;
+                  const best = currentBoards[item.id]?.bestScore ?? 0;
+                  return (
+                    <button
+                      key={item.id}
+                      id={`game-card-${item.id}`}
+                      type="button"
+                      onClick={() => handleEnterGame(item.id)}
+                      className="group relative rounded-2xl border border-slate-800 hover:border-indigo-400/70 bg-slate-900/90 hover:bg-slate-800/90 p-3 flex flex-col items-center justify-between text-center gap-2 transition cursor-pointer"
+                    >
+                      {hasBoost && (
+                        <span
+                          title="החוליק שלך נותן בונוס במשחק הזה!"
+                          className="absolute top-2 right-2 text-[10px] font-bold text-emerald-300"
+                        >
+                          ⚡
+                        </span>
+                      )}
+                      <GameIcon
+                        gameId={item.id}
+                        className="w-12 h-12 transition-transform group-hover:scale-110"
+                      />
+                      <div className="w-full space-y-0.5">
+                        <div className="text-xs font-extrabold text-white truncate">
+                          {item.title}
+                        </div>
+                        <div className="text-[11px] font-mono-tech tabular-nums text-amber-300/90">
+                          {best > 0 ? `שיא: ${best.toLocaleString('he-IL')}` : 'כניסה ◀'}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           <div className="flex flex-wrap items-center justify-between gap-2 px-1">
             <h2 className="text-base sm:text-lg font-extrabold text-white">
               🎮 15 משחקי החוליקים — בחרו משחק ולחצו לכניסה
             </h2>
             <p className="text-xs text-amber-300/90 font-semibold">
-              כל מעבר שלב מעניק {formatKlonks(computeStageKlonkReward(1, aggregateGameBuffs(activeHolik, selectedGame).klonkBonusPct))} (ועולה ככל שמתקדמים בשלבים!)
+              כל מעבר שלב מעניק החל מ־{formatKlonks(computeStageKlonkReward(1))} (ועולה ככל שמתקדמים בשלבים!)
             </p>
           </div>
 
@@ -1881,7 +1921,7 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
                 >
                   <div className="w-full flex items-center justify-between text-[10px]">
                     <span className={isMinecraft ? 'text-emerald-300 font-bold' : 'text-slate-400'}>
-                      {isMinecraft ? 'עולם תלת-מימד 2D' : item.badgeText}
+                      {isMinecraft ? 'עולם קוביות 2D' : item.badgeText}
                     </span>
                     {gameAbilities.length > 0 && (
                       <span
@@ -2086,7 +2126,7 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
                     {phase === 'MENU' && (
                       <div
                         data-testid="game-menu-overlay"
-                        className="game-screen-enter absolute inset-0 flex items-center justify-center p-5 bg-slate-950/75 backdrop-blur-sm"
+                        className="game-screen-enter absolute inset-0 flex items-center justify-center p-5 bg-slate-950/90"
                       >
                         <div className="w-full max-w-md glass-panel rounded-2xl p-6 text-center space-y-4 border border-amber-500/30">
                           <div className="space-y-1.5">
@@ -2131,7 +2171,7 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
                     {phase === 'GAME_OVER' && lastRunResult && (
                       <div
                         data-testid="game-over-overlay"
-                        className="game-screen-enter absolute inset-0 flex items-center justify-center p-5 bg-slate-950/80 backdrop-blur-sm"
+                        className="game-screen-enter absolute inset-0 flex items-center justify-center p-5 bg-slate-950/92"
                       >
                         <div className="w-full max-w-md glass-panel rounded-2xl p-6 text-center space-y-4 border border-amber-400/45">
                           <div className="space-y-1">
@@ -2195,7 +2235,8 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
                 <MinecraftHolikGame
                   activeHolik={activeHolik}
                   onEarnStageKlonks={(clearedLevel) => handleStageCleared('minecraft', clearedLevel)}
-                  onScoreChange={(score, level) => recordExternalRun('minecraft', score, level, true)}
+                  onScoreChange={(score, level) => recordExternalRun('minecraft', score, level, false)}
+                  onRunFinished={(score, level) => recordExternalRun('minecraft', score, level, true)}
                 />
               ) : (
                 <MiniArcadeGames
@@ -2203,15 +2244,60 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
                   activeHolik={activeHolik}
                   onEarnStageKlonks={(clearedLevel) => handleStageCleared(enteredGame, clearedLevel)}
                   onRunFinished={(score, level) => recordExternalRun(enteredGame, score, level, true)}
-                  onScoreTick={(score, level) =>
-                    setHud((h) => ({ ...h, score: Math.floor(score), level }))
-                  }
+                  onScoreTick={(score, level) => recordExternalRun(enteredGame, score, level, false)}
                 />
               )}
             </div>
 
-        {/* Right Side: Separate Classic or Daily Leaderboard */}
+        {/* Right Side: "עוד משחקים" (4 games on the side) + Leaderboard */}
         <div className="lg:col-span-4 flex flex-col gap-4">
+          {/* 4-Game Side Switcher right beside the active game */}
+          <div
+            data-testid="side-more-games"
+            className="glass-panel rounded-2xl p-4 border border-indigo-400/35 space-y-3"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-extrabold text-indigo-200 flex items-center gap-1.5">
+                <span>✨ עוד משחקים</span>
+              </h3>
+              <span className="text-[11px] font-mono-tech text-slate-400">4 משחקים</span>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5">
+              {getSideMoreGames(enteredGame, GAME_CATALOG, EXTRA_4_GAMES).map((item) => {
+                const hasBoost = getHolikAbilitiesForGame(activeHolik, item.id).length > 0;
+                const best = currentBoards[item.id]?.bestScore ?? 0;
+                return (
+                  <button
+                    key={item.id}
+                    id={`side-game-card-${item.id}`}
+                    type="button"
+                    onClick={() => handleEnterGame(item.id)}
+                    className="group relative rounded-xl border border-slate-800 hover:border-indigo-400/70 bg-slate-900/90 hover:bg-slate-800/90 p-2.5 flex flex-col items-center text-center gap-1.5 transition cursor-pointer"
+                  >
+                    {hasBoost && (
+                      <span
+                        title="החוליק שלך נותן בונוס במשחק הזה!"
+                        className="absolute top-1.5 right-1.5 text-[10px] font-bold text-emerald-300"
+                      >
+                        ⚡
+                      </span>
+                    )}
+                    <GameIcon
+                      gameId={item.id}
+                      className="w-10 h-10 transition-transform group-hover:scale-110"
+                    />
+                    <div className="w-full space-y-0.5">
+                      <div className="text-xs font-extrabold text-white truncate">{item.title}</div>
+                      <div className="text-[10px] font-mono-tech tabular-nums text-amber-300/90">
+                        {best > 0 ? `שיא: ${best.toLocaleString('he-IL')}` : 'שחק ◀'}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           <div
             data-testid={gameMode === 'daily' ? 'daily-leaderboard-panel' : 'classic-leaderboard-panel'}
             className="glass-panel rounded-2xl p-5 flex flex-col gap-4 flex-1"
@@ -2290,7 +2376,7 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
               <div className="py-6 text-center text-xs text-slate-400 leading-relaxed">
                 {gameMode === 'daily'
                   ? `עדיין לא נרשמו תוצאות לאתגר היומי (${dailyDateKey}). שחקו עכשיו כדי לעלות לראש הטבלה!`
-                  : 'עדיין לא נרשמו שיאים במשחק הזה. לחצו על "התחל משחק 🚀" כדי לקבוע את השיא הראשון!'}
+                  : 'עדיין לא נרשמו שיאים במשחק הזה. התחילו לשחק כדי לקבוע את השיא הראשון!'}
               </div>
             ) : (
               <ol

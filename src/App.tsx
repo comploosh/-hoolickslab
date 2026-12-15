@@ -914,14 +914,14 @@ export default function App() {
           visible={!isFullscreen}
         />
 
-        {/* Mobile Stats Row */}
+        {/* Mobile Count Row (without FPS developer telemetry) */}
         {!isFullscreen && (
           <div className="flex md:hidden items-center justify-between px-4 py-2 rounded-xl glass-panel text-xs font-mono-tech">
             <span className="text-slate-400">
-              חוליקים על המסך: <strong className="text-amber-300">{particleCount}</strong>
+              חוליקים על הבמה: <strong className="text-amber-300">{particleCount}</strong>
             </span>
-            <span className="text-slate-400">
-              קצב: <strong className="text-emerald-400">{fps}</strong> FPS
+            <span className="text-amber-300/90 font-semibold truncate max-w-[55%]">
+              {activeHolik.name}
             </span>
           </div>
         )}
@@ -1081,28 +1081,9 @@ export default function App() {
         </aside>
       </main>
 
-      <footer className="max-w-7xl w-full mx-auto px-4 pb-6">
-        <section
-          aria-label="אודות מעבדת החוליקים"
-          className="glass-panel rounded-2xl p-5 sm:p-6 border border-slate-800/80 space-y-2.5 text-slate-300"
-        >
-          <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <h1 className="text-lg sm:text-xl font-extrabold text-white">
-              מעבדת החוליקים{' '}
-              <span className="text-amber-300 font-mono-tech text-xs sm:text-sm font-semibold">
-                (hoolickslab)
-              </span>{' '}
-              — מעבדת קוד, חול וחלקיקים אינטראקטיבית
-            </h1>
-            <span className="text-xs font-mono-tech text-slate-400">
-              hoolickslab.comploo-sh.workers.dev
-            </span>
-          </div>
-          <p className="text-xs sm:text-sm leading-relaxed text-slate-300">
-            ברוכים הבאים אל <strong>מעבדת החוליקים (hoolickslab)</strong> — סימולציית פיזיקה
-            אינטראקטיבית בדפדפן המשלבת קוד חזותי, תיבת 250 חוליקים מיוחדים, קלונקים, ומיינקראפט חוליקים.
-          </p>
-        </section>
+      <footer className="max-w-7xl w-full mx-auto px-4 pb-4 pt-1 flex items-center justify-between text-[11px] text-slate-500">
+        <span>מעבדת החוליקים (hoolickslab)</span>
+        <span className="font-mono-tech">hoolickslab.comploo-sh.workers.dev</span>
       </footer>
 
       <HolikChestModal

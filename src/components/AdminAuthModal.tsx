@@ -96,7 +96,7 @@ export const AdminAuthModal: React.FC<AdminAuthModalProps> = ({
         <form onSubmit={handleSubmit} className="space-y-4 pt-1">
           <div className="space-y-1.5">
             <label htmlFor="admin-password-input-2" className="block text-xs font-semibold text-slate-300">
-              סיסמה שנייה (ADMIN_PASSWORD_2)
+              סיסמת מנהל שנייה
             </label>
             <div className="relative flex items-center">
               <input

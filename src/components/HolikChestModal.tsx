@@ -48,7 +48,7 @@ export const HolikChestModal: React.FC<HolikChestModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 backdrop-blur-sm p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/90 p-4"
       onClick={onClose}
     >
       <div

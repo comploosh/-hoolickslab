@@ -344,8 +344,8 @@ export function generateSlingshotLayout(
 
   const targetCount = Math.min(10, 4 + level);
   const targets: DailySlingshotTargetSpec[] = [];
-  const minX = Math.max(width * 0.48, 280);
-  const maxX = Math.max(minX + 80, width - 56);
+  const minX = Math.max(width * 0.48, Math.min(width * 0.56, 260));
+  const maxX = Math.max(minX + 40, width - 40);
   const minY = 72;
   const maxY = Math.max(minY + 120, height - 88);
 

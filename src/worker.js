@@ -43,13 +43,17 @@ function fromBase64Url(str) {
   return bytes;
 }
 
+let runtimeFallbackSessionSecret = '';
+
 function getWorkerSessionSecret(env) {
-  return (
-    (typeof env?.SESSION_SECRET === 'string' && env.SESSION_SECRET) ||
-    (typeof env?.ADMIN_PASSWORD === 'string' && env.ADMIN_PASSWORD) ||
-    (typeof env?.ADMIN_PASSWORD_2 === 'string' && env.ADMIN_PASSWORD_2) ||
-    'holikslab-session-hmac-2026'
-  );
+  const configured = typeof env?.SESSION_SECRET === 'string' ? env.SESSION_SECRET.trim() : '';
+  if (configured && configured !== 'MY_SESSION_SECRET') {
+    return configured;
+  }
+  if (!runtimeFallbackSessionSecret) {
+    runtimeFallbackSessionSecret = randomHex(32);
+  }
+  return runtimeFallbackSessionSecret;
 }
 
 async function signEdgePayload(env, payloadObj) {

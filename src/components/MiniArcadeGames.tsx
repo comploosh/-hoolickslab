@@ -1,9 +1,19 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { SHOP_HOLIKS } from '../data/holikCatalog';
 import type { HolikDef, HolikGameId } from '../types/holik';
 import { playTone } from '../utils/audio';
 import { aggregateGameBuffs } from '../utils/holikEconomy';
 import { drawStyledHolik } from '../utils/holikRenderer';
+import {
+  computeTowerSlice,
+  enqueueSnakeTurn,
+  generateMathQuestion,
+  generateSolvableMaze,
+  getScaledCanvasCoords,
+  pickFreeSnakeFood,
+  pickNonRepeatingSlot,
+  type GridVec,
+} from '../utils/miniGamesLogic';
 import { HolikAvatar } from './HolikAvatar';
 
 interface MiniArcadeGamesProps {
@@ -21,7 +31,6 @@ export const MiniArcadeGames: React.FC<MiniArcadeGamesProps> = ({
   onRunFinished,
   onScoreTick,
 }) => {
-  // Interactive DOM-based puzzle/reflex games: memory, whack, simon, math, clicker
   if (gameId === 'memory') {
     return (
       <MemoryHolikGame
@@ -91,22 +100,42 @@ const MemoryHolikGame: React.FC<{
   const buffs = aggregateGameBuffs(activeHolik, 'memory');
   const [level, setLevel] = useState(1);
   const [score, setScore] = useState(0);
+  const [moves, setMoves] = useState(0);
   const [cards, setCards] = useState<{ uid: number; holik: HolikDef; flipped: boolean; matched: boolean }[]>([]);
   const [picked, setPicked] = useState<number[]>([]);
+  const timersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
 
-  const setupBoard = (lvl: number) => {
-    const pairCount = Math.min(8, 3 + lvl);
-    const chosen = SHOP_HOLIKS.slice(0, pairCount);
-    const deck = [...chosen, ...chosen]
-      .map((h, i) => ({ uid: i, holik: h, flipped: false, matched: false }))
-      .sort(() => Math.random() - 0.5);
-    setCards(deck);
-    setPicked([]);
-  };
+  const clearTimers = useCallback(() => {
+    timersRef.current.forEach((id) => clearTimeout(id));
+    timersRef.current = [];
+  }, []);
+
+  const setupBoard = useCallback(
+    (lvl: number) => {
+      clearTimers();
+      const pairCount = Math.min(8, 3 + lvl);
+      const pool = [...SHOP_HOLIKS].sort(() => Math.random() - 0.5).slice(0, pairCount);
+      const deck = [...pool, ...pool]
+        .map((h, i) => ({ uid: i, holik: h, flipped: false, matched: false }))
+        .sort(() => Math.random() - 0.5);
+      setCards(deck);
+      setPicked([]);
+    },
+    [clearTimers]
+  );
 
   useEffect(() => {
     setupBoard(1);
-  }, []);
+    return clearTimers;
+  }, [setupBoard, clearTimers]);
+
+  const restart = () => {
+    setLevel(1);
+    setScore(0);
+    setMoves(0);
+    onScoreTick(0, 1);
+    setupBoard(1);
+  };
 
   const handleCardClick = (uid: number) => {
     if (picked.length >= 2) return;
@@ -120,6 +149,7 @@ const MemoryHolikGame: React.FC<{
     playTone(540, 0.05, 'sine', 0.05);
 
     if (nextPicked.length === 2) {
+      setMoves((m) => m + 1);
       const [idA, idB] = nextPicked;
       const cardA = nextCards.find((c) => c.uid === idA)!;
       const cardB = nextCards.find((c) => c.uid === idB)!;
@@ -140,28 +170,41 @@ const MemoryHolikGame: React.FC<{
         if (matchedCards.every((c) => c.matched)) {
           const cleared = level;
           const nextLvl = level + 1;
-          setTimeout(() => {
+          const tid = setTimeout(() => {
             onEarnStageKlonks(cleared);
             setLevel(nextLvl);
             setupBoard(nextLvl);
-          }, 500);
+          }, 520);
+          timersRef.current.push(tid);
         }
       } else {
-        setTimeout(() => {
+        const tid = setTimeout(() => {
           setCards((prev) =>
             prev.map((c) => (c.uid === idA || c.uid === idB ? { ...c, flipped: false } : c))
           );
           setPicked([]);
         }, 620);
+        timersRef.current.push(tid);
       }
     }
   };
 
   return (
-    <div className="p-5 rounded-2xl bg-slate-950/85 border border-pink-500/30 space-y-4">
-      <div className="flex items-center justify-between text-xs text-slate-300">
-        <span>חשפו זוגות חוליקים תואמים כדי לעבור שלב ולהרוויח קלונקים</span>
-        <span className="font-mono-tech font-bold text-amber-300">שלב {level} · {score} נק׳</span>
+    <div className="p-5 rounded-2xl bg-slate-950/90 border border-pink-500/30 space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-300">
+        <span>חשפו זוגות חוליקים תואמים כדי לעבור שלב</span>
+        <div className="flex items-center gap-3">
+          <span className="font-mono-tech font-bold text-amber-300">
+            שלב {level} · {score} נק׳ · {moves} מהלכים
+          </span>
+          <button
+            type="button"
+            onClick={restart}
+            className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold cursor-pointer"
+          >
+            התחל מחדש
+          </button>
+        </div>
       </div>
       <div className="grid grid-cols-3 sm:grid-cols-4 gap-3">
         {cards.map((c) => {
@@ -200,6 +243,7 @@ const WhackHolikGame: React.FC<{
   onScoreTick: (score: number, level: number) => void;
 }> = ({ activeHolik, onEarnStageKlonks, onRunFinished, onScoreTick }) => {
   const buffs = aggregateGameBuffs(activeHolik, 'whack');
+  const [phase, setPhase] = useState<'PLAYING' | 'GAME_OVER'>('PLAYING');
   const [level, setLevel] = useState(1);
   const [score, setScore] = useState(0);
   const [hitsInStage, setHitsInStage] = useState(0);
@@ -207,31 +251,51 @@ const WhackHolikGame: React.FC<{
   const [activeSlot, setActiveSlot] = useState<{ idx: number; isBad: boolean }>({ idx: 2, isBad: false });
   const targetHits = 7 + level * 2;
 
+  const latestRef = useRef({ score, level, phase });
+  const onRunFinishedRef = useRef(onRunFinished);
   useEffect(() => {
-    const t = setInterval(() => {
-      setActiveSlot({
-        idx: Math.floor(Math.random() * 9),
-        isBad: Math.random() < 0.2,
-      });
-    }, Math.max(460, 1050 - level * 75));
-    return () => clearInterval(t);
-  }, [level]);
+    latestRef.current = { score, level, phase };
+    onRunFinishedRef.current = onRunFinished;
+  }, [score, level, phase, onRunFinished]);
 
   useEffect(() => {
+    if (phase !== 'PLAYING') return;
+    const t = setInterval(() => {
+      setActiveSlot((prev) => ({
+        idx: pickNonRepeatingSlot(9, prev.idx),
+        isBad: Math.random() < 0.2,
+      }));
+    }, Math.max(460, 1020 - level * 70));
+    return () => clearInterval(t);
+  }, [level, phase]);
+
+  // Countdown timer depends ONLY on phase so scoring does not reset the 1s tick interval
+  useEffect(() => {
+    if (phase !== 'PLAYING') return;
     const timer = setInterval(() => {
       setTimeLeft((prev) => {
         if (prev <= 1) {
-          onRunFinished(score, level);
-          return 25 + buffs.bonusTimeSec;
+          setPhase('GAME_OVER');
+          onRunFinishedRef.current(latestRef.current.score, latestRef.current.level);
+          return 0;
         }
         return prev - 1;
       });
     }, 1000);
     return () => clearInterval(timer);
-  }, [score, level, buffs.bonusTimeSec, onRunFinished]);
+  }, [phase]);
+
+  const restart = () => {
+    setLevel(1);
+    setScore(0);
+    setHitsInStage(0);
+    setTimeLeft(25 + buffs.bonusTimeSec);
+    setPhase('PLAYING');
+    onScoreTick(0, 1);
+  };
 
   const handleWhack = (idx: number) => {
-    if (idx !== activeSlot.idx) return;
+    if (phase !== 'PLAYING' || idx !== activeSlot.idx) return;
     if (activeSlot.isBad) {
       playTone(170, 0.14, 'sawtooth', 0.06);
       setScore((s) => Math.max(0, s - 20));
@@ -250,18 +314,31 @@ const WhackHolikGame: React.FC<{
         setHitsInStage(nextHits);
       }
     }
-    setActiveSlot({ idx: Math.floor(Math.random() * 9), isBad: false });
+    setActiveSlot((prev) => ({
+      idx: pickNonRepeatingSlot(9, prev.idx),
+      isBad: Math.random() < 0.15,
+    }));
   };
 
   return (
-    <div className="p-5 rounded-2xl bg-slate-950/85 border border-yellow-500/30 space-y-4">
+    <div className="relative p-5 rounded-2xl bg-slate-950/90 border border-yellow-500/30 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-300 font-mono-tech">
-        <span>הקליקו על החוליק ({hitsInStage}/{targetHits} לשלב {level})</span>
-        <span className="text-amber-300 font-bold">ניקוד: {score} · ⏱️ {timeLeft} שנ׳</span>
+        <span>הקליקו על החוליק והיזהרו מפצצות ({hitsInStage}/{targetHits} לשלב {level})</span>
+        <div className="flex items-center gap-3">
+          <span className="text-amber-300 font-bold">ניקוד: {score} · ⏱️ {timeLeft} שנ׳</span>
+          <button
+            type="button"
+            onClick={restart}
+            className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold cursor-pointer"
+          >
+            איפוס
+          </button>
+        </div>
       </div>
+
       <div className="grid grid-cols-3 gap-3 max-w-md mx-auto">
         {Array.from({ length: 9 }, (_, i) => {
-          const isUp = activeSlot.idx === i;
+          const isUp = phase === 'PLAYING' && activeSlot.idx === i;
           return (
             <button
               key={i}
@@ -282,11 +359,34 @@ const WhackHolikGame: React.FC<{
           );
         })}
       </div>
+
+      {phase === 'GAME_OVER' && (
+        <div className="rounded-xl bg-slate-900 border border-amber-500/40 p-4 text-center space-y-2">
+          <div className="text-lg font-extrabold text-amber-300">נגמר הזמן!</div>
+          <div className="text-xs text-slate-300 font-mono-tech">
+            הגעת לשלב {level} · ניקוד סופי: {score}
+          </div>
+          <button
+            type="button"
+            onClick={restart}
+            className="px-5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-xs cursor-pointer"
+          >
+            שחק שוב
+          </button>
+        </div>
+      )}
     </div>
   );
 };
 
 // ---------------- 3. SIMON GLOW ----------------
+const SIMON_PADS = [
+  { id: 0, label: 'אדום', freq: 330, cls: 'bg-rose-500/30 border-rose-400 text-rose-200', litCls: 'bg-rose-500 text-white scale-105' },
+  { id: 1, label: 'כחול', freq: 440, cls: 'bg-sky-500/30 border-sky-400 text-sky-200', litCls: 'bg-sky-500 text-white scale-105' },
+  { id: 2, label: 'זהב', freq: 554, cls: 'bg-amber-500/30 border-amber-400 text-amber-200', litCls: 'bg-amber-400 text-slate-950 scale-105' },
+  { id: 3, label: 'ירוק', freq: 659, cls: 'bg-emerald-500/30 border-emerald-400 text-emerald-200', litCls: 'bg-emerald-500 text-slate-950 scale-105' },
+];
+
 const SimonHolikGame: React.FC<{
   activeHolik: HolikDef;
   onEarnStageKlonks: (lvl: number) => void;
@@ -294,54 +394,70 @@ const SimonHolikGame: React.FC<{
   onScoreTick: (score: number, level: number) => void;
 }> = ({ activeHolik, onEarnStageKlonks, onRunFinished, onScoreTick }) => {
   const buffs = aggregateGameBuffs(activeHolik, 'simon');
-  const PADS = [
-    { id: 0, label: 'אדום', freq: 330, cls: 'bg-rose-500/30 border-rose-400 text-rose-200', litCls: 'bg-rose-500 text-white scale-105' },
-    { id: 1, label: 'כחול', freq: 440, cls: 'bg-sky-500/30 border-sky-400 text-sky-200', litCls: 'bg-sky-500 text-white scale-105' },
-    { id: 2, label: 'זהב', freq: 554, cls: 'bg-amber-500/30 border-amber-400 text-amber-200', litCls: 'bg-amber-400 text-slate-950 scale-105' },
-    { id: 3, label: 'ירוק', freq: 659, cls: 'bg-emerald-500/30 border-emerald-400 text-emerald-200', litCls: 'bg-emerald-500 text-slate-950 scale-105' },
-  ];
-
+  const [phase, setPhase] = useState<'PLAYING' | 'GAME_OVER'>('PLAYING');
   const [level, setLevel] = useState(1);
   const [score, setScore] = useState(0);
   const [seq, setSeq] = useState<number[]>([0, 2]);
   const [userIdx, setUserIdx] = useState(0);
   const [litPad, setLitPad] = useState<number | null>(null);
   const [showing, setShowing] = useState(true);
+  const timersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
 
-  const playSequence = (targetSeq: number[]) => {
-    setShowing(true);
-    setUserIdx(0);
-    targetSeq.forEach((padId, step) => {
-      setTimeout(() => {
-        setLitPad(padId);
-        playTone(PADS[padId].freq, 0.16, 'sine', 0.07);
-        setTimeout(() => setLitPad(null), 300);
-        if (step === targetSeq.length - 1) {
-          setTimeout(() => setShowing(false), 380);
-        }
-      }, step * 480 + 250);
-    });
-  };
+  const clearTimers = useCallback(() => {
+    timersRef.current.forEach((id) => clearTimeout(id));
+    timersRef.current = [];
+  }, []);
+
+  const playSequence = useCallback(
+    (targetSeq: number[]) => {
+      clearTimers();
+      setShowing(true);
+      setUserIdx(0);
+      targetSeq.forEach((padId, step) => {
+        const t1 = setTimeout(() => {
+          setLitPad(padId);
+          playTone(SIMON_PADS[padId].freq, 0.16, 'sine', 0.07);
+          const t2 = setTimeout(() => setLitPad(null), 280);
+          timersRef.current.push(t2);
+          if (step === targetSeq.length - 1) {
+            const t3 = setTimeout(() => setShowing(false), 360);
+            timersRef.current.push(t3);
+          }
+        }, step * 470 + 250);
+        timersRef.current.push(t1);
+      });
+    },
+    [clearTimers]
+  );
 
   useEffect(() => {
     playSequence([0, 2]);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    return clearTimers;
+  }, [playSequence, clearTimers]);
+
+  const restart = () => {
+    const freshSeq = [Math.floor(Math.random() * 4), Math.floor(Math.random() * 4)];
+    setPhase('PLAYING');
+    setLevel(1);
+    setScore(0);
+    setSeq(freshSeq);
+    onScoreTick(0, 1);
+    playSequence(freshSeq);
+  };
 
   const handlePadClick = (padId: number) => {
-    if (showing) return;
+    if (showing || phase !== 'PLAYING') return;
     setLitPad(padId);
-    playTone(PADS[padId].freq, 0.12, 'sine', 0.06);
-    setTimeout(() => setLitPad(null), 180);
+    playTone(SIMON_PADS[padId].freq, 0.12, 'sine', 0.06);
+    const tid = setTimeout(() => setLitPad(null), 180);
+    timersRef.current.push(tid);
 
     if (padId !== seq[userIdx]) {
-      playTone(160, 0.2, 'sawtooth', 0.07);
+      clearTimers();
+      setLitPad(null);
+      playTone(160, 0.22, 'sawtooth', 0.07);
+      setPhase('GAME_OVER');
       onRunFinished(score, level);
-      const resetSeq = [Math.floor(Math.random() * 4), Math.floor(Math.random() * 4)];
-      setLevel(1);
-      setScore(0);
-      setSeq(resetSeq);
-      playSequence(resetSeq);
       return;
     }
 
@@ -356,26 +472,33 @@ const SimonHolikGame: React.FC<{
       setLevel(nextLvl);
       const nextSeq = [...seq, Math.floor(Math.random() * 4)];
       setSeq(nextSeq);
-      setTimeout(() => playSequence(nextSeq), 450);
+      const tNext = setTimeout(() => playSequence(nextSeq), 460);
+      timersRef.current.push(tNext);
     } else {
       setUserIdx(nextIdx);
     }
   };
 
   return (
-    <div className="p-5 rounded-2xl bg-slate-950/85 border border-sky-500/30 space-y-4 text-center">
-      <div className="flex items-center justify-between text-xs text-slate-300 font-mono-tech">
-        <span>{showing ? 'צפו ברצף...' : `התור שלך! (${userIdx}/${seq.length})`}</span>
+    <div className="p-5 rounded-2xl bg-slate-950/90 border border-sky-500/30 space-y-4 text-center">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-300 font-mono-tech">
+        <span>
+          {phase === 'GAME_OVER'
+            ? 'טעות ברצף!'
+            : showing
+              ? 'צפו ברצף...'
+              : `התור שלך! (${userIdx}/${seq.length})`}
+        </span>
         <span className="text-amber-300 font-bold">שלב {level} · {score} נק׳</span>
       </div>
       <div className="grid grid-cols-2 gap-3 max-w-xs mx-auto">
-        {PADS.map((pad) => (
+        {SIMON_PADS.map((pad) => (
           <button
             key={pad.id}
             type="button"
-            disabled={showing}
+            disabled={showing || phase !== 'PLAYING'}
             onClick={() => handlePadClick(pad.id)}
-            className={`h-24 rounded-2xl border-2 font-extrabold text-sm transition cursor-pointer ${
+            className={`h-24 rounded-2xl border-2 font-extrabold text-sm transition cursor-pointer disabled:cursor-default ${
               litPad === pad.id ? pad.litCls : pad.cls
             }`}
           >
@@ -383,6 +506,21 @@ const SimonHolikGame: React.FC<{
           </button>
         ))}
       </div>
+      {phase === 'GAME_OVER' && (
+        <div className="rounded-xl bg-slate-900 border border-rose-500/40 p-4 space-y-2">
+          <div className="text-base font-extrabold text-rose-300">סיום סיבוב סיימון</div>
+          <div className="text-xs text-slate-300 font-mono-tech">
+            זכרת רצף עד שלב {level} · ניקוד: {score}
+          </div>
+          <button
+            type="button"
+            onClick={restart}
+            className="px-5 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-extrabold text-xs cursor-pointer"
+          >
+            שחק שוב
+          </button>
+        </div>
+      )}
     </div>
   );
 };
@@ -395,29 +533,38 @@ const MathHolikGame: React.FC<{
   onScoreTick: (score: number, level: number) => void;
 }> = ({ activeHolik, onEarnStageKlonks, onRunFinished, onScoreTick }) => {
   const buffs = aggregateGameBuffs(activeHolik, 'math');
+  const maxLives = 3 + buffs.extraLives;
+  const [phase, setPhase] = useState<'PLAYING' | 'GAME_OVER'>('PLAYING');
   const [level, setLevel] = useState(1);
   const [score, setScore] = useState(0);
   const [solved, setSolved] = useState(0);
-  const makeQ = (lvl: number) => {
-    const a = 3 + Math.floor(Math.random() * (8 + lvl * 5));
-    const b = 2 + Math.floor(Math.random() * (6 + lvl * 4));
-    const isAdd = Math.random() > 0.35;
-    const ans = isAdd ? a + b : a * b;
-    const text = isAdd ? `${a} + ${b} = ?` : `${a} × ${b} = ?`;
-    const opts = Array.from(
-      new Set([ans, ans + 2, Math.max(1, ans - 3), ans + 5, ans + 1])
-    )
-      .slice(0, 4)
-      .sort(() => Math.random() - 0.5);
-    return { text, ans, opts };
+  const [lives, setLives] = useState(maxLives);
+  const [streak, setStreak] = useState(0);
+  const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  const [q, setQ] = useState(() => generateMathQuestion(1));
+
+  const restart = () => {
+    setPhase('PLAYING');
+    setLevel(1);
+    setScore(0);
+    setSolved(0);
+    setLives(maxLives);
+    setStreak(0);
+    setFeedback(null);
+    setQ(generateMathQuestion(1));
+    onScoreTick(0, 1);
   };
-  const [q, setQ] = useState(() => makeQ(1));
 
   const answer = (val: number) => {
+    if (phase !== 'PLAYING') return;
     if (val === q.ans) {
       playTone(700, 0.08, 'triangle', 0.06);
-      const nextScore = score + Math.round(35 * buffs.scoreMult);
+      const nextStreak = streak + 1;
+      const bonus = nextStreak >= 3 ? 10 : 0;
+      const nextScore = score + Math.round((35 + bonus) * buffs.scoreMult);
       setScore(nextScore);
+      setStreak(nextStreak);
+      setFeedback({ ok: true, text: nextStreak >= 3 ? `נכון! רצף ×${nextStreak}` : 'תשובה נכונה!' });
       const nextSolved = solved + 1;
       onScoreTick(nextScore, level);
       if (nextSolved >= 5) {
@@ -425,42 +572,83 @@ const MathHolikGame: React.FC<{
         const nl = level + 1;
         setLevel(nl);
         setSolved(0);
-        setQ(makeQ(nl));
+        setQ(generateMathQuestion(nl));
       } else {
         setSolved(nextSolved);
-        setQ(makeQ(level));
+        setQ(generateMathQuestion(level));
       }
     } else {
-      playTone(180, 0.14, 'sawtooth', 0.06);
-      onRunFinished(score, level);
-      setQ(makeQ(level));
+      playTone(180, 0.16, 'sawtooth', 0.06);
+      setStreak(0);
+      const nextLives = lives - 1;
+      setLives(nextLives);
+      setFeedback({ ok: false, text: `טעות! התשובה הייתה ${q.ans}` });
+      if (nextLives <= 0) {
+        setPhase('GAME_OVER');
+        onRunFinished(score, level);
+      } else {
+        setQ(generateMathQuestion(level));
+      }
     }
   };
 
   return (
-    <div className="p-6 rounded-2xl bg-slate-950/85 border border-lime-500/30 space-y-5 text-center">
-      <div className="flex items-center justify-between text-xs text-slate-300 font-mono-tech">
-        <span>פתרו 5 תרגילים למעבר שלב ({solved}/5)</span>
-        <span className="text-amber-300 font-bold">שלב {level} · {score} נק׳</span>
-      </div>
-      <div className="flex items-center justify-center gap-4">
-        <HolikAvatar holik={activeHolik} size={56} />
-        <div dir="ltr" className="text-3xl font-extrabold text-white font-mono-tech bg-slate-900 px-6 py-4 rounded-2xl border border-slate-700">
-          {q.text}
+    <div className="p-6 rounded-2xl bg-slate-950/90 border border-lime-500/30 space-y-5 text-center">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-300 font-mono-tech">
+        <span>פתרו 5 תרגילים לשלב ({solved}/5)</span>
+        <div className="flex items-center gap-3">
+          <span className="text-rose-300 font-bold">❤️ {lives}/{maxLives}</span>
+          <span className="text-amber-300 font-bold">שלב {level} · {score} נק׳</span>
         </div>
       </div>
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 max-w-lg mx-auto">
-        {q.opts.map((opt) => (
+
+      {phase === 'PLAYING' ? (
+        <>
+          <div className="flex items-center justify-center gap-4">
+            <HolikAvatar holik={activeHolik} size={56} />
+            <div dir="ltr" className="text-3xl font-extrabold text-white font-mono-tech bg-slate-900 px-6 py-4 rounded-2xl border border-slate-700">
+              {q.text}
+            </div>
+          </div>
+
+          {feedback && (
+            <div
+              className={`text-xs font-bold ${
+                feedback.ok ? 'text-emerald-300' : 'text-rose-300'
+              }`}
+            >
+              {feedback.text}
+            </div>
+          )}
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 max-w-lg mx-auto">
+            {q.opts.map((opt) => (
+              <button
+                key={opt}
+                type="button"
+                onClick={() => answer(opt)}
+                className="py-3.5 rounded-xl bg-slate-900 hover:bg-lime-500 hover:text-slate-950 border border-slate-700 text-lg font-extrabold text-white font-mono-tech transition cursor-pointer"
+              >
+                {opt}
+              </button>
+            ))}
+          </div>
+        </>
+      ) : (
+        <div className="rounded-xl bg-slate-900 border border-rose-500/40 p-5 space-y-3">
+          <div className="text-xl font-extrabold text-rose-300">נגמרו החיים!</div>
+          <div className="text-xs text-slate-300 font-mono-tech">
+            הגעת לשלב {level} · ניקוד סופי: {score}
+          </div>
           <button
-            key={opt}
             type="button"
-            onClick={() => answer(opt)}
-            className="py-3.5 rounded-xl bg-slate-900 hover:bg-lime-500 hover:text-slate-950 border border-slate-700 text-lg font-extrabold text-white font-mono-tech transition cursor-pointer"
+            onClick={restart}
+            className="px-5 py-2.5 rounded-xl bg-lime-500 hover:bg-lime-400 text-slate-950 font-extrabold text-xs cursor-pointer"
           >
-            {opt}
+            שחק שוב
           </button>
-        ))}
-      </div>
+        </div>
+      )}
     </div>
   );
 };
@@ -474,57 +662,183 @@ const ClickerHolikGame: React.FC<{
   const buffs = aggregateGameBuffs(activeHolik, 'clicker');
   const [level, setLevel] = useState(1);
   const [energy, setEnergy] = useState(0);
+  const [sparks, setSparks] = useState(0);
   const [clickPower, setClickPower] = useState(1);
+  const [autoRate, setAutoRate] = useState(0);
   const [score, setScore] = useState(0);
   const goal = 20 + (level - 1) * 18;
 
+  const powerCost = 12 * clickPower;
+  const autoCost = 20 * (autoRate + 1);
+
+  const applyEnergyGain = useCallback(
+    (gain: number) => {
+      setEnergy((prevEnergy) => {
+        const nextEnergy = prevEnergy + gain;
+        if (nextEnergy >= goal) {
+          onEarnStageKlonks(level);
+          setLevel((l) => l + 1);
+          return 0;
+        }
+        return nextEnergy;
+      });
+      const gainedPts = Math.round(gain * 5 * buffs.scoreMult);
+      setSparks((sp) => sp + gain);
+      setScore((prev) => {
+        const nextScore = prev + gainedPts;
+        onScoreTick(nextScore, level);
+        return nextScore;
+      });
+    },
+    [buffs.scoreMult, goal, level, onEarnStageKlonks, onScoreTick]
+  );
+
+  useEffect(() => {
+    if (autoRate <= 0) return;
+    const t = setInterval(() => {
+      applyEnergyGain(autoRate);
+    }, 1000);
+    return () => clearInterval(t);
+  }, [autoRate, applyEnergyGain]);
+
   const handleTap = () => {
     const gain = Math.max(1, Math.round(clickPower * buffs.powerMult));
-    const nextScore = score + Math.round(gain * 5 * buffs.scoreMult);
-    const nextEnergy = energy + gain;
-    setScore(nextScore);
-    onScoreTick(nextScore, level);
-    playTone(460 + Math.min(400, nextEnergy * 5), 0.05, 'sine', 0.05);
+    applyEnergyGain(gain);
+    playTone(460 + Math.min(400, energy * 5), 0.05, 'sine', 0.05);
+  };
 
-    if (nextEnergy >= goal) {
-      onEarnStageKlonks(level);
-      setLevel((l) => l + 1);
-      setEnergy(0);
-      setClickPower((p) => p + 1);
-    } else {
-      setEnergy(nextEnergy);
-    }
+  const buyPowerUpgrade = () => {
+    if (sparks < powerCost) return;
+    setSparks((s) => s - powerCost);
+    setClickPower((p) => p + 1);
+    playTone(720, 0.09, 'triangle', 0.06);
+  };
+
+  const buyAutoUpgrade = () => {
+    if (sparks < autoCost) return;
+    setSparks((s) => s - autoCost);
+    setAutoRate((r) => r + 1);
+    playTone(820, 0.09, 'sine', 0.06);
   };
 
   const pct = Math.min(100, Math.round((energy / goal) * 100));
 
   return (
-    <div className="p-6 rounded-2xl bg-slate-950/85 border border-amber-500/35 space-y-5 text-center">
-      <div className="flex items-center justify-between text-xs text-slate-300 font-mono-tech">
-        <span>טענו את הליבה עד 100% למעבר שלב וקבלת קלונקים</span>
-        <span className="text-amber-300 font-bold">שלב {level} · עוצמת לחיצה ×{Math.round(clickPower * buffs.powerMult)}</span>
+    <div className="p-6 rounded-2xl bg-slate-950/90 border border-amber-500/35 space-y-5 text-center">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-300 font-mono-tech">
+        <span>טענו את הליבה ושדרגו אוטומציה</span>
+        <span className="text-amber-300 font-bold">
+          שלב {level} · ניקוד {score} · ⚡ {sparks} ניצוצות
+        </span>
       </div>
+
       <button
         type="button"
         onClick={handleTap}
         className="mx-auto w-36 h-36 rounded-full bg-slate-900 border-4 border-amber-400/60 hover:scale-105 active:scale-95 transition flex flex-col items-center justify-center gap-1 cursor-pointer shadow-2xl shadow-amber-500/20"
       >
         <HolikAvatar holik={activeHolik} size={76} />
-        <span className="text-xs font-extrabold text-amber-300">לחץ!</span>
+        <span className="text-xs font-extrabold text-amber-300">
+          +{Math.max(1, Math.round(clickPower * buffs.powerMult))} לחיצה!
+        </span>
       </button>
+
       <div className="max-w-md mx-auto space-y-1.5">
         <div className="w-full h-4 rounded-full bg-slate-900 border border-slate-700 overflow-hidden">
           <div className="h-full bg-gradient-to-l from-amber-400 to-orange-500 transition-all" style={{ width: `${pct}%` }} />
         </div>
-        <div className="text-xs font-mono-tech text-slate-400">{energy} / {goal} ({pct}%)</div>
+        <div className="text-xs font-mono-tech text-slate-400">
+          {energy} / {goal} ({pct}%) · אוטומטי: +{autoRate}/שנ׳
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-w-lg mx-auto">
+        <button
+          type="button"
+          disabled={sparks < powerCost}
+          onClick={buyPowerUpgrade}
+          className="px-3.5 py-2.5 rounded-xl bg-slate-900 border border-amber-500/35 hover:border-amber-400 disabled:opacity-45 text-xs font-bold text-amber-200 cursor-pointer transition"
+        >
+          ⚡ שדרוג כוח לחיצה (+1) · מחיר: {powerCost}
+        </button>
+        <button
+          type="button"
+          disabled={sparks < autoCost}
+          onClick={buyAutoUpgrade}
+          className="px-3.5 py-2.5 rounded-xl bg-slate-900 border border-cyan-500/35 hover:border-cyan-400 disabled:opacity-45 text-xs font-bold text-cyan-200 cursor-pointer transition"
+        >
+          ⚙️ מחולל טעינה אוטומטית (+1/שנ׳) · מחיר: {autoCost}
+        </button>
       </div>
     </div>
   );
 };
 
 // ---------------- 6. UNIFIED 60FPS CANVAS ACTION GAMES ----------------
-// Supports: snake, breakout, space, flappy, dodge, platformer, maze, tower, survivor, dino
-type CanvasGameId = 'snake' | 'breakout' | 'space' | 'flappy' | 'dodge' | 'platformer' | 'maze' | 'tower' | 'survivor' | 'dino';
+type CanvasGameId =
+  | 'snake'
+  | 'breakout'
+  | 'space'
+  | 'flappy'
+  | 'dodge'
+  | 'platformer'
+  | 'maze'
+  | 'tower'
+  | 'survivor'
+  | 'dino';
+
+const ACTION_GUIDE: Record<CanvasGameId, { title: string; controls: string; goal: string }> = {
+  snake: {
+    title: 'נחש החוליקים',
+    controls: 'חצים / WASD או כפתורי הכיוון למטה',
+    goal: 'אספו אנרגיה זהובה מבלי להתנגש בעצמכם',
+  },
+  breakout: {
+    title: 'שובר הלבנים',
+    controls: 'הזזת עכבר/אצבע או חצים/A/D',
+    goal: 'שברו את כל הלבנים בלי שהכדור יפול',
+  },
+  space: {
+    title: 'פולשי החוליקים',
+    controls: 'עכבר/אצבע או חצים/A/D · ירי אוטומטי ורווח',
+    goal: 'חסלו את פולשי החלל לפני שיפגעו בכם',
+  },
+  flappy: {
+    title: 'מעופף חוליק',
+    controls: 'קליק / נגיעה / רווח / חץ למעלה',
+    goal: 'עברו דרך שערי הצינורות בלי לגעת בהם',
+  },
+  dodge: {
+    title: 'גשם המטאורים',
+    controls: 'חצים / WASD או הזזה עם העכבר/אצבע',
+    goal: 'שרדו את המטאורים הלוהטים עד סוף מד השלב',
+  },
+  platformer: {
+    title: 'מטפס הפלטפורמות',
+    controls: 'חצים/A/D או לחיצה ימין/שמאל על המסך',
+    goal: 'קפצו מעל הפלטפורמות והגיעו לראש המסך',
+  },
+  maze: {
+    title: 'מבוך האנרגיה',
+    controls: 'חצים / WASD / גרירה או כפתורי הכיוון',
+    goal: 'נווטו את החוליק אל עיגול היציאה הירוק',
+  },
+  tower: {
+    title: 'מגדל החוליקים',
+    controls: 'קליק / נגיעה / רווח להפלת קומה',
+    goal: 'הניחו כל קומה בדיוק מעל הקודמת',
+  },
+  survivor: {
+    title: 'שורד הזירה',
+    controls: 'חצים / WASD / הזזה · ירי לייזר אוטומטי',
+    goal: 'התחמקו מהאויבים בזמן שהחוליק תוקף את הקרובים',
+  },
+  dino: {
+    title: 'דינו חוליק',
+    controls: 'רווח/חץ למעלה/קליק לקפיצה · חץ למטה להתכופפות',
+    goal: 'דלגו מעל קקטוסים והתכופפו מתחת לרחפנים',
+  },
+};
 
 const CanvasActionGame: React.FC<{
   gameId: CanvasGameId;
@@ -535,62 +849,47 @@ const CanvasActionGame: React.FC<{
 }> = ({ gameId, activeHolik, onEarnStageKlonks, onRunFinished, onScoreTick }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const buffs = aggregateGameBuffs(activeHolik, gameId);
-  const pointerRef = useRef({ x: 350, y: 220, down: false });
+  const pointerRef = useRef({ x: 360, y: 210, down: false, hover: false });
   const keysRef = useRef<Record<string, boolean>>({});
-  const stateRef = useRef<Record<string, unknown>>({});
+  const touchDirRef = useRef<{ dx: number; dy: number }>({ dx: 0, dy: 0 });
+  const stateRef = useRef<Record<string, any>>({});
 
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      keysRef.current[e.code] = true;
-      if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
-        const tag = (document.activeElement as HTMLElement | null)?.tagName;
-        if (tag !== 'INPUT' && tag !== 'TEXTAREA') e.preventDefault();
-      }
-      if (gameId === 'flappy' && (e.code === 'Space' || e.code === 'ArrowUp')) {
-        (stateRef.current as { flapReq?: boolean }).flapReq = true;
-      }
-      if (gameId === 'dino' && (e.code === 'Space' || e.code === 'ArrowUp')) {
-        (stateRef.current as { jumpReq?: boolean }).jumpReq = true;
-      }
-      if (gameId === 'tower' && e.code === 'Space') {
-        (stateRef.current as { dropReq?: boolean }).dropReq = true;
-      }
+  const [phase, setPhase] = useState<'READY' | 'PLAYING' | 'GAME_OVER'>('READY');
+  const phaseRef = useRef<'READY' | 'PLAYING' | 'GAME_OVER'>('READY');
+  const [hud, setHud] = useState({
+    score: 0,
+    level: 1,
+    lives: 1,
+    shield: buffs.shieldCharges,
+    progressText: '0/5',
+  });
+
+  const W = 720;
+  const H = 420;
+
+  const buildLevelState = useCallback(
+    (lvl: number, prevScore: number, keepShield?: number, keepLives?: number) => {
+      const shield = keepShield ?? buffs.shieldCharges;
       if (gameId === 'snake') {
-        const st = stateRef.current as { dx: number; dy: number };
-        if (e.code === 'ArrowUp' && st.dy === 0) { st.dx = 0; st.dy = -1; }
-        else if (e.code === 'ArrowDown' && st.dy === 0) { st.dx = 0; st.dy = 1; }
-        else if (e.code === 'ArrowLeft' && st.dx === 0) { st.dx = -1; st.dy = 0; }
-        else if (e.code === 'ArrowRight' && st.dx === 0) { st.dx = 1; st.dy = 0; }
-      }
-    };
-    const onKeyUp = (e: KeyboardEvent) => {
-      keysRef.current[e.code] = false;
-    };
-    window.addEventListener('keydown', onKeyDown);
-    window.addEventListener('keyup', onKeyUp);
-    return () => {
-      window.removeEventListener('keydown', onKeyDown);
-      window.removeEventListener('keyup', onKeyUp);
-    };
-  }, [gameId]);
-
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    const W = 720;
-    const H = 420;
-    canvas.width = W;
-    canvas.height = H;
-
-    const initLevel = (lvl: number, prevScore: number) => {
-      if (gameId === 'snake') {
+        const initCells = [
+          { x: 10, y: 8 },
+          { x: 9, y: 8 },
+          { x: 8, y: 8 },
+        ];
         return {
-          level: lvl, score: prevScore, stageProgress: 0, stageGoal: 4 + lvl,
-          cells: [{ x: 10, y: 10 }, { x: 9, y: 10 }, { x: 8, y: 10 }],
-          dx: 1, dy: 0, food: { x: 18, y: 10 }, tick: 0,
+          level: lvl,
+          score: prevScore,
+          stageProgress: 0,
+          stageGoal: 4 + lvl,
+          cells: initCells,
+          dx: 1,
+          dy: 0,
+          turnQueue: [] as GridVec[],
+          food: pickFreeSnakeFood(30, 17, initCells),
+          stepMsAcc: 0,
+          shield,
+          lives: 1 + buffs.extraLives,
+          invulnUntil: 0,
         };
       }
       if (gameId === 'breakout') {
@@ -603,161 +902,480 @@ const CanvasActionGame: React.FC<{
           }
         }
         return {
-          level: lvl, score: prevScore, paddleX: W / 2, ballX: W / 2, ballY: H - 60,
-          vx: 3.6 * (Math.random() > 0.5 ? 1 : -1), vy: -4.1, bricks, lives: 3 + buffs.extraLives,
+          level: lvl,
+          score: prevScore,
+          paddleX: W / 2,
+          ballX: W / 2,
+          ballY: H - 64,
+          vx: 3.7 * (Math.random() > 0.5 ? 1 : -1),
+          vy: -4.2,
+          bricks,
+          lives: keepLives ?? 3 + buffs.extraLives,
+          shield,
         };
       }
       if (gameId === 'space') {
         const enemies: { x: number; y: number; dx: number; alive: boolean }[] = [];
         for (let r = 0; r < Math.min(4, 1 + lvl); r++) {
           for (let c = 0; c < 7; c++) {
-            enemies.push({ x: 120 + c * 75, y: 46 + r * 42, dx: 1.4 + lvl * 0.25, alive: true });
+            enemies.push({ x: 120 + c * 75, y: 46 + r * 40, dx: 1.3 + lvl * 0.22, alive: true });
           }
         }
         return {
-          level: lvl, score: prevScore, shipX: W / 2, bullets: [] as { x: number; y: number }[],
-          enemies, cooldown: 0,
+          level: lvl,
+          score: prevScore,
+          shipX: W / 2,
+          bullets: [] as { x: number; y: number }[],
+          enemyBolts: [] as { x: number; y: number }[],
+          enemies,
+          cooldownFrames: 0,
+          enemyShotFrames: 0,
+          lives: keepLives ?? 2 + buffs.extraLives,
+          shield,
+          invulnUntil: 0,
         };
       }
       if (gameId === 'flappy') {
         return {
-          level: lvl, score: prevScore, y: H / 2, vy: 0, flapReq: false,
-          pipes: [{ x: 440, gapY: 180, passed: false }, { x: 690, gapY: 220, passed: false }],
-          passedInStage: 0, stageGoal: 4 + lvl,
+          level: lvl,
+          score: prevScore,
+          y: H / 2,
+          vy: 0,
+          flapReq: false,
+          pipes: [
+            { x: 460, gapY: 185, passed: false },
+            { x: 720, gapY: 225, passed: false },
+          ],
+          passedInStage: 0,
+          stageGoal: 4 + lvl,
+          shield,
+          lives: 1 + buffs.extraLives,
+          invulnUntil: 0,
         };
       }
       if (gameId === 'dodge' || gameId === 'survivor') {
+        const foeCount = 5 + lvl * 2;
         return {
-          level: lvl, score: prevScore, px: W / 2, py: H / 2, timer: 0, stageFrames: 720,
-          foes: Array.from({ length: 5 + lvl * 2 }, (_, i) => ({
-            x: (i * 117) % W, y: gameId === 'dodge' ? -20 - i * 35 : (i % 2 === 0 ? 15 : H - 15),
-            vx: (Math.random() - 0.5) * 3, vy: 2.4 + lvl * 0.35, hp: 1,
-          })),
-          pulseTick: 0,
+          level: lvl,
+          score: prevScore,
+          px: W / 2,
+          py: H / 2,
+          timer: 0,
+          stageFrames: 680,
+          foes: Array.from({ length: foeCount }, (_, i) => {
+            if (gameId === 'dodge') {
+              return {
+                x: ((i + 0.5) / foeCount) * (W - 40) + 20,
+                y: -30 - (i % 4) * 90,
+                vx: (Math.random() - 0.5) * 0.9,
+                vy: 2.3 + lvl * 0.34,
+                dash: false,
+              };
+            }
+            const onLeft = i % 2 === 0;
+            return {
+              x: onLeft ? 22 : W - 22,
+              y: 40 + ((i * 79) % (H - 80)),
+              vx: 0,
+              vy: 0,
+              dash: i % 4 === 0 && lvl >= 2,
+            };
+          }),
+          beam: null as { x1: number; y1: number; x2: number; y2: number; ttl: number } | null,
+          pulseTimer: 0,
+          lives: keepLives ?? 1 + buffs.extraLives,
+          shield,
+          invulnUntil: 0,
         };
       }
       if (gameId === 'platformer') {
+        // Guaranteed reachable staggered platforms from bottom (y=365) upward (step <= 54px)
+        const plats: { x: number; y: number; w: number; spring?: boolean }[] = [
+          { x: W / 2 - 65, y: H - 46, w: 130 },
+        ];
+        for (let i = 1; i <= 6; i++) {
+          const prevX = plats[i - 1].x;
+          const offset = (i % 2 === 0 ? 1 : -1) * (110 + ((i * 37) % 70));
+          const x = Math.max(40, Math.min(W - 155, prevX + offset));
+          plats.push({
+            x,
+            y: H - 46 - i * 52,
+            w: 112,
+            spring: i === 3,
+          });
+        }
         return {
-          level: lvl, score: prevScore, px: W / 2, py: H - 45, vx: 0, vy: -8,
-          plats: Array.from({ length: 7 }, (_, i) => ({
-            x: 80 + ((i * 157) % (W - 200)), y: H - 55 - i * 54, w: 110,
-          })),
-          highestY: H - 45,
+          level: lvl,
+          score: prevScore,
+          px: W / 2,
+          py: H - 62,
+          vx: 0,
+          vy: -8.6,
+          plats,
+          shield,
+          lives: 1 + buffs.extraLives,
         };
       }
       if (gameId === 'maze') {
+        const maze = generateSolvableMaze(lvl);
+        const cellW = (W - 40) / maze.cols;
+        const cellH = (H - 40) / maze.rows;
         return {
-          level: lvl, score: prevScore, px: 42, py: 42,
-          walls: [
-            { x: 140, y: 0, w: 22, h: 310 },
-            { x: 290, y: 110, w: 22, h: 310 },
-            { x: 440, y: 0, w: 22, h: 300 },
-            { x: 580, y: 120, w: 22, h: 300 },
-          ],
-          goalX: W - 46, goalY: H - 46,
+          level: lvl,
+          score: prevScore,
+          maze,
+          cellW,
+          cellH,
+          px: 20 + (maze.start.c + 0.5) * cellW,
+          py: 20 + (maze.start.r + 0.5) * cellH,
+          goalX: 20 + (maze.goal.c + 0.5) * cellW,
+          goalY: 20 + (maze.goal.r + 0.5) * cellH,
+          shield,
+          lives: 1,
         };
       }
       if (gameId === 'tower') {
         return {
-          level: lvl, score: prevScore,
+          level: lvl,
+          score: prevScore,
           stack: [{ x: W / 2 - 90, w: 180, y: H - 36 }],
-          mover: { x: 40, w: 180, vx: 4.2 + lvl * 0.6 },
+          mover: { x: 40, w: 180, vx: 4.1 + lvl * 0.55 },
           dropReq: false,
+          perfectStreak: 0,
+          cameraOffset: 0,
+          shield,
+          lives: 1,
         };
       }
       // dino
       return {
-        level: lvl, score: prevScore, y: H - 56, vy: 0, jumpReq: false,
-        cacti: [{ x: 640, w: 24, h: 42, passed: false }],
-        passedInStage: 0, stageGoal: 4 + lvl,
+        level: lvl,
+        score: prevScore,
+        y: H - 56,
+        vy: 0,
+        ducking: false,
+        jumpReq: false,
+        obstacles: [{ x: 650, w: 24, h: 42, flying: false, passed: false }],
+        passedInStage: 0,
+        stageGoal: 4 + lvl,
+        shield,
+        lives: keepLives ?? 1 + buffs.extraLives,
+        invulnUntil: 0,
       };
+    },
+    [buffs.extraLives, buffs.shieldCharges, gameId]
+  );
+
+  const syncHudFromState = useCallback(
+    (s: Record<string, any>) => {
+      let progressText = '';
+      if (gameId === 'snake') progressText = `${s.stageProgress}/${s.stageGoal}`;
+      else if (gameId === 'breakout') progressText = `${s.bricks.filter((b: any) => !b.alive).length}/${s.bricks.length}`;
+      else if (gameId === 'space') progressText = `${s.enemies.filter((e: any) => !e.alive).length}/${s.enemies.length}`;
+      else if (gameId === 'flappy' || gameId === 'dino') progressText = `${s.passedInStage}/${s.stageGoal}`;
+      else if (gameId === 'dodge' || gameId === 'survivor') progressText = `${Math.min(100, Math.round((s.timer / s.stageFrames) * 100))}%`;
+      else if (gameId === 'tower') progressText = `${s.stack.length - 1}/8`;
+      else if (gameId === 'maze') progressText = 'אל היעד';
+      else if (gameId === 'platformer') progressText = `${Math.max(0, Math.round(((H - s.py) / H) * 100))}%`;
+
+      setHud((prev) => {
+        const nextLives = s.lives ?? 1;
+        const nextShield = s.shield ?? 0;
+        if (
+          prev.score === s.score &&
+          prev.level === s.level &&
+          prev.lives === nextLives &&
+          prev.shield === nextShield &&
+          prev.progressText === progressText
+        ) {
+          return prev;
+        }
+        return {
+          score: s.score,
+          level: s.level,
+          lives: nextLives,
+          shield: nextShield,
+          progressText,
+        };
+      });
+    },
+    [gameId]
+  );
+
+  const activeHolikRef = useRef(activeHolik);
+  const buffsRef = useRef(buffs);
+  const onEarnStageKlonksRef = useRef(onEarnStageKlonks);
+  const onRunFinishedRef = useRef(onRunFinished);
+  const onScoreTickRef = useRef(onScoreTick);
+  useEffect(() => {
+    activeHolikRef.current = activeHolik;
+    buffsRef.current = buffs;
+    onEarnStageKlonksRef.current = onEarnStageKlonks;
+    onRunFinishedRef.current = onRunFinished;
+    onScoreTickRef.current = onScoreTick;
+  }, [activeHolik, buffs, onEarnStageKlonks, onRunFinished, onScoreTick]);
+
+  const resetAndStart = useCallback(
+    (nextPhase: 'READY' | 'PLAYING') => {
+      const fresh = buildLevelState(1, 0);
+      stateRef.current = fresh;
+      phaseRef.current = nextPhase;
+      setPhase(nextPhase);
+      syncHudFromState(fresh);
+      onScoreTickRef.current(0, 1);
+    },
+    [buildLevelState, syncHudFromState]
+  );
+
+  const buildLevelStateRef = useRef(buildLevelState);
+  const syncHudFromStateRef = useRef(syncHudFromState);
+  const resetAndStartRef = useRef(resetAndStart);
+  useEffect(() => {
+    buildLevelStateRef.current = buildLevelState;
+    syncHudFromStateRef.current = syncHudFromState;
+    resetAndStartRef.current = resetAndStart;
+  }, [buildLevelState, syncHudFromState, resetAndStart]);
+
+  useEffect(() => {
+    resetAndStartRef.current('READY');
+  }, [gameId]);
+
+  useEffect(() => {
+    const queueSnake = (dx: number, dy: number) => {
+      const st = stateRef.current;
+      st.turnQueue = enqueueSnakeTurn(st.turnQueue || [], { dx: st.dx, dy: st.dy }, { dx, dy });
     };
 
-    stateRef.current = initLevel(1, 0);
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (document.activeElement as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
+      keysRef.current[e.code] = true;
+      if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
+        e.preventDefault();
+      }
+
+      if (phaseRef.current === 'READY' && (e.code === 'Space' || e.code === 'Enter')) {
+        phaseRef.current = 'PLAYING';
+        setPhase('PLAYING');
+        return;
+      }
+      if (phaseRef.current === 'GAME_OVER' && (e.code === 'Space' || e.code === 'Enter')) {
+        resetAndStartRef.current('PLAYING');
+        return;
+      }
+
+      if (gameId === 'flappy' && (e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'KeyW')) {
+        stateRef.current.flapReq = true;
+      }
+      if (gameId === 'dino' && (e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'KeyW')) {
+        stateRef.current.jumpReq = true;
+      }
+      if (gameId === 'tower' && (e.code === 'Space' || e.code === 'Enter') && !e.repeat) {
+        stateRef.current.dropReq = true;
+      }
+      if (gameId === 'snake') {
+        if (e.code === 'ArrowUp' || e.code === 'KeyW') queueSnake(0, -1);
+        else if (e.code === 'ArrowDown' || e.code === 'KeyS') queueSnake(0, 1);
+        else if (e.code === 'ArrowLeft' || e.code === 'KeyA') queueSnake(-1, 0);
+        else if (e.code === 'ArrowRight' || e.code === 'KeyD') queueSnake(1, 0);
+      }
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      keysRef.current[e.code] = false;
+    };
+    const onBlur = () => {
+      keysRef.current = {};
+      touchDirRef.current = { dx: 0, dy: 0 };
+      pointerRef.current.down = false;
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
+    };
+  }, [gameId]);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    canvas.width = W;
+    canvas.height = H;
+
     let animId = 0;
+    let lastTime = performance.now();
+    let hudFrames = 0;
+
+    const triggerGameOver = (s: Record<string, any>) => {
+      if (phaseRef.current === 'GAME_OVER') return;
+      phaseRef.current = 'GAME_OVER';
+      setPhase('GAME_OVER');
+      syncHudFromStateRef.current(s);
+      playTone(165, 0.22, 'sawtooth', 0.07);
+      onRunFinishedRef.current(s.score, s.level);
+    };
+
+    const absorbOrLoseLife = (s: Record<string, any>, now: number): boolean => {
+      if (now < (s.invulnUntil || 0)) return false;
+      if (s.shield > 0) {
+        s.shield -= 1;
+        s.invulnUntil = now + 1100;
+        playTone(620, 0.12, 'triangle', 0.06);
+        return false;
+      }
+      if ((s.lives ?? 1) > 1) {
+        s.lives -= 1;
+        s.invulnUntil = now + 1100;
+        playTone(230, 0.14, 'sawtooth', 0.06);
+        return false;
+      }
+      s.lives = 0;
+      triggerGameOver(s);
+      return true;
+    };
 
     const frame = (now: number) => {
-      const s = stateRef.current as Record<string, any>;
+      const dtMs = Math.min(40, Math.max(4, now - lastTime));
+      const dt = dtMs / 16.667;
+      lastTime = now;
+
+      const s = stateRef.current;
+      const curHolik = activeHolikRef.current;
+      const curBuffs = buffsRef.current;
       const ptr = pointerRef.current;
       const keys = keysRef.current;
+      const touch = touchDirRef.current;
+      const playing = phaseRef.current === 'PLAYING';
 
       ctx.fillStyle = '#020617';
       ctx.fillRect(0, 0, W, H);
       ctx.strokeStyle = 'rgba(148,163,184,0.08)';
       ctx.lineWidth = 1;
       for (let gx = 0; gx < W; gx += 36) {
-        ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, H); ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(gx, 0);
+        ctx.lineTo(gx, H);
+        ctx.stroke();
       }
 
       if (gameId === 'snake') {
-        s.tick += 1;
-        if (s.tick % Math.max(4, 8 - Math.floor(s.level / 2)) === 0) {
-          const head = s.cells[0];
-          const nx = (head.x + s.dx + 30) % 30;
-          const ny = (head.y + s.dy + 17) % 17;
-          if (s.cells.some((c: any) => c.x === nx && c.y === ny)) {
-            onRunFinished(s.score, s.level);
-            stateRef.current = initLevel(1, 0);
-            animId = requestAnimationFrame(frame);
-            return;
-          }
-          const nextCells = [{ x: nx, y: ny }, ...s.cells];
-          if (nx === s.food.x && ny === s.food.y) {
-            s.score += Math.round(30 * buffs.scoreMult);
-            s.stageProgress += 1;
-            onScoreTick(s.score, s.level);
-            playTone(720, 0.07, 'triangle', 0.05);
-            s.food = { x: Math.floor(Math.random() * 28) + 1, y: Math.floor(Math.random() * 15) + 1 };
-            if (s.stageProgress >= s.stageGoal) {
-              onEarnStageKlonks(s.level);
-              s.level += 1;
-              s.stageProgress = 0;
-              s.stageGoal = 4 + s.level;
+        if (playing) {
+          s.stepMsAcc += dtMs;
+          const stepDelay = Math.max(75, 145 - s.level * 10);
+          if (s.stepMsAcc >= stepDelay) {
+            s.stepMsAcc = 0;
+            if (Array.isArray(s.turnQueue) && s.turnQueue.length > 0) {
+              const nextDir = s.turnQueue.shift() as GridVec;
+              s.dx = nextDir.dx;
+              s.dy = nextDir.dy;
             }
-          } else {
-            nextCells.pop();
+            const head = s.cells[0];
+            const nx = (head.x + s.dx + 30) % 30;
+            const ny = (head.y + s.dy + 17) % 17;
+            const willEat = nx === s.food.x && ny === s.food.y;
+            const bodyToCheck = willEat ? s.cells : s.cells.slice(0, -1);
+            if (bodyToCheck.some((c: any) => c.x === nx && c.y === ny)) {
+              if (s.shield > 0) {
+                s.shield -= 1;
+                playTone(620, 0.1, 'triangle', 0.06);
+              } else {
+                triggerGameOver(s);
+              }
+            } else {
+              const nextCells = [{ x: nx, y: ny }, ...s.cells];
+              if (willEat) {
+                s.score += Math.round(30 * curBuffs.scoreMult);
+                s.stageProgress += 1;
+                onScoreTickRef.current(s.score, s.level);
+                playTone(720, 0.07, 'triangle', 0.05);
+                s.food = pickFreeSnakeFood(30, 17, nextCells);
+                if (s.stageProgress >= s.stageGoal) {
+                  const cleared = s.level;
+                  s.level += 1;
+                  s.stageProgress = 0;
+                  s.stageGoal = 4 + s.level;
+                  onEarnStageKlonksRef.current(cleared);
+                }
+              } else {
+                nextCells.pop();
+              }
+              s.cells = nextCells;
+            }
           }
-          s.cells = nextCells;
         }
         ctx.fillStyle = '#fbbf24';
         ctx.beginPath();
         ctx.arc(s.food.x * 24 + 12, s.food.y * 24 + 12, 8, 0, Math.PI * 2);
         ctx.fill();
         s.cells.forEach((c: any, idx: number) => {
-          drawStyledHolik(ctx, { x: c.x * 24 + 12, y: c.y * 24 + 12, r: idx === 0 ? 11 : 9, seed: idx }, activeHolik, now, idx === 0);
+          drawStyledHolik(
+            ctx,
+            { x: c.x * 24 + 12, y: c.y * 24 + 12, r: idx === 0 ? 11 : 9, seed: idx },
+            curHolik,
+            now,
+            idx === 0
+          );
         });
       } else if (gameId === 'breakout') {
-        if (keys.ArrowLeft) s.paddleX -= 7 * buffs.speedMult;
-        if (keys.ArrowRight) s.paddleX += 7 * buffs.speedMult;
-        if (ptr.down) s.paddleX = ptr.x;
-        s.paddleX = Math.max(60, Math.min(W - 60, s.paddleX));
-        s.ballX += s.vx;
-        s.ballY += s.vy;
-        if (s.ballX < 10 || s.ballX > W - 10) s.vx *= -1;
-        if (s.ballY < 10) s.vy = Math.abs(s.vy);
-        if (s.ballY > H - 42 && s.ballY < H - 22 && Math.abs(s.ballX - s.paddleX) < 62) {
-          s.vy = -Math.abs(s.vy);
-          s.vx = ((s.ballX - s.paddleX) / 60) * 5.2;
-          playTone(540, 0.05, 'sine', 0.05);
-        }
-        if (s.ballY > H + 15) {
-          s.lives -= 1;
-          if (s.lives <= 0) {
-            onRunFinished(s.score, s.level);
-            stateRef.current = initLevel(1, 0);
-            animId = requestAnimationFrame(frame);
-            return;
+        if (playing) {
+          if (keys.ArrowLeft || keys.KeyA) s.paddleX -= 7.2 * curBuffs.speedMult * dt;
+          if (keys.ArrowRight || keys.KeyD) s.paddleX += 7.2 * curBuffs.speedMult * dt;
+          if (ptr.down || ptr.hover) s.paddleX = ptr.x;
+          s.paddleX = Math.max(58, Math.min(W - 58, s.paddleX));
+
+          s.ballX += s.vx * dt;
+          s.ballY += s.vy * dt;
+          if (s.ballX < 10) {
+            s.ballX = 10;
+            s.vx = Math.abs(s.vx);
+          } else if (s.ballX > W - 10) {
+            s.ballX = W - 10;
+            s.vx = -Math.abs(s.vx);
           }
-          s.ballX = W / 2; s.ballY = H - 60; s.vy = -4.1;
+          if (s.ballY < 10) {
+            s.ballY = 10;
+            s.vy = Math.abs(s.vy);
+          }
+          if (s.vy > 0 && s.ballY > H - 44 && s.ballY < H - 20 && Math.abs(s.ballX - s.paddleX) < 62) {
+            s.vy = -Math.max(3.6, Math.abs(s.vy));
+            s.vx = Math.max(-5.8, Math.min(5.8, ((s.ballX - s.paddleX) / 55) * 5.4));
+            playTone(540, 0.05, 'sine', 0.05);
+          }
+          if (s.ballY > H + 15) {
+            s.lives -= 1;
+            if (s.lives <= 0) {
+              triggerGameOver(s);
+            } else {
+              s.ballX = s.paddleX;
+              s.ballY = H - 64;
+              s.vy = -4.2;
+              playTone(220, 0.12, 'sawtooth', 0.05);
+            }
+          }
         }
         let aliveCount = 0;
+        let hitBrickThisFrame = false;
         for (const b of s.bricks) {
           if (!b.alive) continue;
-          if (s.ballX > b.x && s.ballX < b.x + b.w && s.ballY > b.y && s.ballY < b.y + b.h) {
+          if (
+            playing &&
+            !hitBrickThisFrame &&
+            s.ballX + 8 > b.x &&
+            s.ballX - 8 < b.x + b.w &&
+            s.ballY + 8 > b.y &&
+            s.ballY - 8 < b.y + b.h
+          ) {
             b.alive = false;
+            hitBrickThisFrame = true;
             s.vy *= -1;
-            s.score += Math.round(25 * buffs.scoreMult);
-            onScoreTick(s.score, s.level);
+            s.score += Math.round(25 * curBuffs.scoreMult);
+            onScoreTickRef.current(s.score, s.level);
             playTone(680, 0.05, 'triangle', 0.05);
           } else {
             aliveCount++;
@@ -765,242 +1383,375 @@ const CanvasActionGame: React.FC<{
             ctx.fillRect(b.x, b.y, b.w, b.h);
           }
         }
-        if (aliveCount === 0) {
-          onEarnStageKlonks(s.level);
-          stateRef.current = initLevel(s.level + 1, s.score);
+        if (playing && aliveCount === 0) {
+          const cleared = s.level;
+          onEarnStageKlonksRef.current(cleared);
+          stateRef.current = buildLevelStateRef.current(cleared + 1, s.score, s.shield, s.lives);
         }
         ctx.fillStyle = '#38bdf8';
         ctx.fillRect(s.paddleX - 55, H - 36, 110, 12);
-        drawStyledHolik(ctx, { x: s.ballX, y: s.ballY, r: 10, vx: s.vx, vy: s.vy }, activeHolik, now, true);
+        drawStyledHolik(ctx, { x: s.ballX, y: s.ballY, r: 10, vx: s.vx, vy: s.vy }, curHolik, now, true);
       } else if (gameId === 'space') {
-        if (keys.ArrowLeft) s.shipX -= 6 * buffs.speedMult;
-        if (keys.ArrowRight) s.shipX += 6 * buffs.speedMult;
-        if (ptr.down) s.shipX = ptr.x;
-        s.shipX = Math.max(30, Math.min(W - 30, s.shipX));
-        s.cooldown += 1;
-        if (s.cooldown % 14 === 0) {
-          s.bullets.push({ x: s.shipX, y: H - 46 });
-        }
-        s.bullets = s.bullets.filter((b: any) => b.y > -10);
-        ctx.fillStyle = '#22d3ee';
-        for (const b of s.bullets) {
-          b.y -= 8;
-          ctx.fillRect(b.x - 2, b.y - 8, 4, 12);
-        }
-        let hitEdge = false;
-        let aliveCount = 0;
-        for (const en of s.enemies) {
-          if (!en.alive) continue;
-          en.x += en.dx;
-          if (en.x < 28 || en.x > W - 28) hitEdge = true;
-          for (const b of s.bullets) {
-            if (Math.hypot(b.x - en.x, b.y - en.y) < 18) {
-              en.alive = false;
-              b.y = -100;
-              s.score += Math.round(30 * buffs.scoreMult);
-              onScoreTick(s.score, s.level);
-              playTone(620, 0.05, 'triangle', 0.04);
+        if (playing) {
+          if (keys.ArrowLeft || keys.KeyA) s.shipX -= 6.2 * curBuffs.speedMult * dt;
+          if (keys.ArrowRight || keys.KeyD) s.shipX += 6.2 * curBuffs.speedMult * dt;
+          if (ptr.down || ptr.hover) s.shipX = ptr.x;
+          s.shipX = Math.max(30, Math.min(W - 30, s.shipX));
+
+          s.cooldownFrames += dt;
+          if (s.cooldownFrames >= 14 || (keys.Space && s.cooldownFrames >= 8)) {
+            s.cooldownFrames = 0;
+            s.bullets.push({ x: s.shipX, y: H - 46 });
+          }
+
+          s.enemyShotFrames += dt;
+          const aliveEnemies = s.enemies.filter((e: any) => e.alive);
+          if (aliveEnemies.length > 0 && s.enemyShotFrames >= Math.max(36, 76 - s.level * 7)) {
+            s.enemyShotFrames = 0;
+            const shooter = aliveEnemies[Math.floor(Math.random() * aliveEnemies.length)];
+            s.enemyBolts.push({ x: shooter.x, y: shooter.y + 12 });
+          }
+
+          s.bullets = s.bullets.filter((b: any) => b.y > -12);
+          s.enemyBolts = s.enemyBolts.filter((b: any) => b.y < H + 12);
+
+          for (const b of s.bullets) b.y -= 8.4 * dt;
+          for (const eb of s.enemyBolts) {
+            eb.y += (3.8 + s.level * 0.25) * dt;
+            if (Math.hypot(eb.x - s.shipX, eb.y - (H - 32)) < 18) {
+              eb.y = H + 50;
+              absorbOrLoseLife(s, now);
             }
           }
-          if (en.alive) {
-            aliveCount++;
-            ctx.fillStyle = '#e11d48';
-            ctx.fillRect(en.x - 13, en.y - 10, 26, 20);
+
+          let hitEdge = false;
+          let breached = false;
+          for (const en of s.enemies) {
+            if (!en.alive) continue;
+            en.x += en.dx * dt;
+            if (en.x < 28 || en.x > W - 28) hitEdge = true;
+            if (en.y >= H - 56) breached = true;
+            for (const b of s.bullets) {
+              if (Math.hypot(b.x - en.x, b.y - en.y) < 18) {
+                en.alive = false;
+                b.y = -100;
+                s.score += Math.round(30 * curBuffs.scoreMult);
+                onScoreTickRef.current(s.score, s.level);
+                playTone(620, 0.05, 'triangle', 0.04);
+                break;
+              }
+            }
+          }
+          if (hitEdge) {
+            s.enemies.forEach((en: any) => {
+              en.dx *= -1;
+              en.y += 16;
+            });
+          }
+          if (breached) {
+            triggerGameOver(s);
+          } else if (s.enemies.every((en: any) => !en.alive)) {
+            const cleared = s.level;
+            onEarnStageKlonksRef.current(cleared);
+            stateRef.current = buildLevelStateRef.current(cleared + 1, s.score, s.shield, s.lives);
           }
         }
-        if (hitEdge) {
-          s.enemies.forEach((en: any) => { en.dx *= -1; en.y += 18; });
+
+        ctx.fillStyle = '#22d3ee';
+        for (const b of s.bullets) ctx.fillRect(b.x - 2, b.y - 8, 4, 12);
+        ctx.fillStyle = '#fb7185';
+        for (const eb of s.enemyBolts) ctx.fillRect(eb.x - 2.5, eb.y - 6, 5, 11);
+        for (const en of s.enemies) {
+          if (!en.alive) continue;
+          ctx.fillStyle = '#e11d48';
+          ctx.fillRect(en.x - 13, en.y - 10, 26, 20);
         }
-        if (aliveCount === 0) {
-          onEarnStageKlonks(s.level);
-          stateRef.current = initLevel(s.level + 1, s.score);
+        if (now >= (s.invulnUntil || 0) || Math.floor(now / 90) % 2 === 0) {
+          drawStyledHolik(ctx, { x: s.shipX, y: H - 32, r: 15 }, curHolik, now, true);
         }
-        drawStyledHolik(ctx, { x: s.shipX, y: H - 32, r: 15 }, activeHolik, now, true);
       } else if (gameId === 'flappy') {
-        if (s.flapReq || ptr.down) {
-          s.vy = -7.2;
-          s.flapReq = false;
-          ptr.down = false;
-          playTone(540, 0.05, 'sine', 0.04);
-        }
-        s.vy += 0.36;
-        s.y += s.vy;
-        if (s.y < 14 || s.y > H - 14) {
-          onRunFinished(s.score, s.level);
-          stateRef.current = initLevel(1, 0);
-          animId = requestAnimationFrame(frame);
-          return;
+        if (playing) {
+          if (s.flapReq || ptr.down) {
+            s.vy = -7.0;
+            s.flapReq = false;
+            ptr.down = false;
+            playTone(540, 0.05, 'sine', 0.04);
+          }
+          s.vy += 0.35 * dt;
+          s.y += s.vy * dt;
+          if (s.y < 14 || s.y > H - 14) {
+            triggerGameOver(s);
+          }
+          for (const pipe of s.pipes) {
+            pipe.x -= (3.1 + s.level * 0.25) * dt;
+            if (pipe.x < -50) {
+              pipe.x = W + 60;
+              pipe.gapY = 100 + Math.random() * (H - 220);
+              pipe.passed = false;
+            }
+            if (Math.abs(180 - (pipe.x + 22)) < 28 && Math.abs(s.y - pipe.gapY) > 56) {
+              if (absorbOrLoseLife(s, now)) break;
+            }
+            if (!pipe.passed && pipe.x + 44 < 180) {
+              pipe.passed = true;
+              s.score += Math.round(40 * curBuffs.scoreMult);
+              s.passedInStage += 1;
+              onScoreTickRef.current(s.score, s.level);
+              if (s.passedInStage >= s.stageGoal) {
+                const cleared = s.level;
+                s.level += 1;
+                s.passedInStage = 0;
+                s.stageGoal = 4 + s.level;
+                onEarnStageKlonksRef.current(cleared);
+              }
+            }
+          }
         }
         for (const pipe of s.pipes) {
-          pipe.x -= 3.2 + s.level * 0.25;
-          if (pipe.x < -50) {
-            pipe.x = W + 60;
-            pipe.gapY = 100 + Math.random() * (H - 220);
-            pipe.passed = false;
-          }
           ctx.fillStyle = '#22c55e';
           ctx.fillRect(pipe.x, 0, 44, pipe.gapY - 68);
           ctx.fillRect(pipe.x, pipe.gapY + 68, 44, H - (pipe.gapY + 68));
-          if (Math.abs(180 - (pipe.x + 22)) < 32 && Math.abs(s.y - pipe.gapY) > 56) {
-            onRunFinished(s.score, s.level);
-            stateRef.current = initLevel(1, 0);
-            animId = requestAnimationFrame(frame);
-            return;
-          }
-          if (!pipe.passed && pipe.x + 44 < 180) {
-            pipe.passed = true;
-            s.score += Math.round(40 * buffs.scoreMult);
-            s.passedInStage += 1;
-            onScoreTick(s.score, s.level);
-            if (s.passedInStage >= s.stageGoal) {
-              onEarnStageKlonks(s.level);
-              s.level += 1;
-              s.passedInStage = 0;
-              s.stageGoal = 4 + s.level;
-            }
-          }
         }
-        drawStyledHolik(ctx, { x: 180, y: s.y, r: 14, vy: s.vy }, activeHolik, now, true);
+        drawStyledHolik(ctx, { x: 180, y: s.y, r: 14, vy: s.vy }, curHolik, now, true);
       } else if (gameId === 'dodge' || gameId === 'survivor') {
-        const sp = 4.6 * buffs.speedMult;
-        if (keys.ArrowLeft || keys.KeyA) s.px -= sp;
-        if (keys.ArrowRight || keys.KeyD) s.px += sp;
-        if (keys.ArrowUp || keys.KeyW) s.py -= sp;
-        if (keys.ArrowDown || keys.KeyS) s.py += sp;
-        if (ptr.down) {
-          s.px += (ptr.x - s.px) * 0.14;
-          s.py += (ptr.y - s.py) * 0.14;
-        }
-        s.px = Math.max(18, Math.min(W - 18, s.px));
-        s.py = Math.max(18, Math.min(H - 18, s.py));
-        s.timer += 1;
-        for (const f of s.foes) {
-          if (gameId === 'dodge') {
-            f.y += f.vy;
-            if (f.y > H + 20) {
-              f.y = -20;
-              f.x = Math.random() * W;
-              s.score += Math.round(5 * buffs.scoreMult);
-              onScoreTick(s.score, s.level);
+        if (playing) {
+          const sp = 4.6 * curBuffs.speedMult * dt;
+          if (keys.ArrowLeft || keys.KeyA) s.px -= sp;
+          if (keys.ArrowRight || keys.KeyD) s.px += sp;
+          if (keys.ArrowUp || keys.KeyW) s.py -= sp;
+          if (keys.ArrowDown || keys.KeyS) s.py += sp;
+          if (touch.dx !== 0 || touch.dy !== 0) {
+            s.px += touch.dx * sp;
+            s.py += touch.dy * sp;
+          } else if (ptr.down) {
+            s.px += (ptr.x - s.px) * 0.14 * dt;
+            s.py += (ptr.y - s.py) * 0.14 * dt;
+          }
+          s.px = Math.max(18, Math.min(W - 18, s.px));
+          s.py = Math.max(18, Math.min(H - 18, s.py));
+          s.timer += dt;
+
+          for (const f of s.foes) {
+            if (gameId === 'dodge') {
+              f.y += f.vy * dt;
+              f.x = Math.max(16, Math.min(W - 16, f.x + (f.vx || 0) * dt));
+              if (f.y > H + 20) {
+                f.y = -20;
+                f.x = 20 + Math.random() * (W - 40);
+                s.score += Math.round(5 * curBuffs.scoreMult);
+                onScoreTickRef.current(s.score, s.level);
+              }
+            } else {
+              const ang = Math.atan2(s.py - f.y, s.px - f.x);
+              const foeSpeed = (f.dash ? 2.15 : 1.45) + s.level * 0.22;
+              f.x += Math.cos(ang) * foeSpeed * dt;
+              f.y += Math.sin(ang) * foeSpeed * dt;
             }
-          } else {
-            const ang = Math.atan2(s.py - f.y, s.px - f.x);
-            f.x += Math.cos(ang) * (1.5 + s.level * 0.25);
-            f.y += Math.sin(ang) * (1.5 + s.level * 0.25);
+            if (Math.hypot(f.x - s.px, f.y - s.py) < 22) {
+              if (absorbOrLoseLife(s, now)) break;
+              // Push collided foe safely away if shield absorbed
+              f.y = -30;
+            }
           }
-          if (Math.hypot(f.x - s.px, f.y - s.py) < 23) {
-            onRunFinished(s.score, s.level);
-            stateRef.current = initLevel(1, 0);
-            animId = requestAnimationFrame(frame);
-            return;
+
+          if (gameId === 'survivor' && phaseRef.current === 'PLAYING') {
+            s.pulseTimer += dt;
+            if (s.pulseTimer >= 36) {
+              s.pulseTimer = 0;
+              let nearest = s.foes[0];
+              let bestD = Infinity;
+              for (const f of s.foes) {
+                const d = Math.hypot(f.x - s.px, f.y - s.py);
+                if (d < bestD) {
+                  bestD = d;
+                  nearest = f;
+                }
+              }
+              if (nearest) {
+                s.beam = { x1: s.px, y1: s.py, x2: nearest.x, y2: nearest.y, ttl: 10 };
+                // Respawn safely along perimeter well away from player (>=180px)
+                let rx = s.px < W / 2 ? W - 20 : 20;
+                let ry = Math.random() * (H - 40) + 20;
+                if (Math.hypot(rx - s.px, ry - s.py) < 180) {
+                  ry = s.py < H / 2 ? H - 20 : 20;
+                }
+                nearest.x = rx;
+                nearest.y = ry;
+                s.score += Math.round(20 * curBuffs.scoreMult);
+                onScoreTickRef.current(s.score, s.level);
+                playTone(760, 0.05, 'triangle', 0.04);
+              }
+            }
           }
-          ctx.fillStyle = '#e11d48';
+
+          if (s.beam) {
+            s.beam.ttl -= dt;
+            if (s.beam.ttl <= 0) s.beam = null;
+          }
+
+          if (phaseRef.current === 'PLAYING' && s.timer >= s.stageFrames) {
+            const cleared = s.level;
+            onEarnStageKlonksRef.current(cleared);
+            stateRef.current = buildLevelStateRef.current(cleared + 1, s.score + 50, s.shield, s.lives);
+          }
+        }
+
+        if (s.beam) {
+          ctx.strokeStyle = '#22d3ee';
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.moveTo(s.beam.x1, s.beam.y1);
+          ctx.lineTo(s.beam.x2, s.beam.y2);
+          ctx.stroke();
+        }
+        for (const f of s.foes) {
+          ctx.fillStyle = f.dash ? '#f97316' : '#e11d48';
           ctx.beginPath();
           ctx.arc(f.x, f.y, 11, 0, Math.PI * 2);
           ctx.fill();
         }
-        if (gameId === 'survivor' && s.timer % 45 === 0) {
-          // Auto light pulse blasts closest foe
-          const nearest = s.foes[0];
-          if (nearest) {
-            nearest.x = Math.random() > 0.5 ? 10 : W - 10;
-            nearest.y = Math.random() * H;
-            s.score += Math.round(20 * buffs.scoreMult);
-            onScoreTick(s.score, s.level);
-          }
+        if (now >= (s.invulnUntil || 0) || Math.floor(now / 90) % 2 === 0) {
+          drawStyledHolik(ctx, { x: s.px, y: s.py, r: 14 }, curHolik, now, true);
         }
-        if (s.timer >= s.stageFrames) {
-          onEarnStageKlonks(s.level);
-          stateRef.current = initLevel(s.level + 1, s.score + 50);
-        }
-        drawStyledHolik(ctx, { x: s.px, y: s.py, r: 14 }, activeHolik, now, true);
-        // Progress bar at top
         ctx.fillStyle = '#22d3ee';
-        ctx.fillRect(16, 10, ((W - 32) * s.timer) / s.stageFrames, 5);
+        ctx.fillRect(16, 10, ((W - 32) * Math.min(s.timer, s.stageFrames)) / s.stageFrames, 5);
       } else if (gameId === 'platformer') {
-        if (keys.ArrowLeft || keys.KeyA) s.vx = -4.5 * buffs.speedMult;
-        else if (keys.ArrowRight || keys.KeyD) s.vx = 4.5 * buffs.speedMult;
-        else if (ptr.down) s.vx = (ptr.x > s.px ? 1 : -1) * 4.5 * buffs.speedMult;
-        else s.vx *= 0.85;
-        s.vy += 0.35;
-        s.px = (s.px + s.vx + W) % W;
-        s.py += s.vy;
-        for (const pl of s.plats) {
-          if (s.vy > 0 && s.px > pl.x && s.px < pl.x + pl.w && s.py + 12 >= pl.y && s.py + 12 <= pl.y + 14) {
-            s.vy = -9.6;
-            playTone(580, 0.05, 'triangle', 0.04);
+        if (playing) {
+          if (keys.ArrowLeft || keys.KeyA || touch.dx < 0) s.vx = -4.6 * curBuffs.speedMult;
+          else if (keys.ArrowRight || keys.KeyD || touch.dx > 0) s.vx = 4.6 * curBuffs.speedMult;
+          else if (ptr.down) s.vx = (ptr.x > s.px ? 1 : -1) * 4.6 * curBuffs.speedMult;
+          else s.vx *= Math.pow(0.84, dt);
+
+          const prevPy = s.py;
+          s.vy += 0.34 * dt;
+          s.px = (s.px + s.vx * dt + W) % W;
+          s.py += s.vy * dt;
+
+          // Continuous swept landing collision prevents falling through platforms at high speed
+          if (s.vy > 0) {
+            for (const pl of s.plats) {
+              if (
+                s.px >= pl.x - 10 &&
+                s.px <= pl.x + pl.w + 10 &&
+                prevPy + 12 <= pl.y + 6 &&
+                s.py + 12 >= pl.y
+              ) {
+                s.py = pl.y - 12;
+                s.vy = pl.spring ? -12.2 : -9.4;
+                playTone(pl.spring ? 740 : 580, 0.05, 'triangle', 0.04);
+                break;
+              }
+            }
           }
-          ctx.fillStyle = '#14b8a6';
+          if (s.py <= 26) {
+            const cleared = s.level;
+            s.score += Math.round(120 * curBuffs.scoreMult);
+            onScoreTickRef.current(s.score, cleared);
+            onEarnStageKlonksRef.current(cleared);
+            stateRef.current = buildLevelStateRef.current(cleared + 1, s.score, s.shield, s.lives);
+          } else if (s.py > H + 20) {
+            triggerGameOver(s);
+          }
+        }
+        for (const pl of s.plats) {
+          ctx.fillStyle = pl.spring ? '#fbbf24' : '#14b8a6';
           ctx.fillRect(pl.x, pl.y, pl.w, 10);
         }
-        if (s.py <= 28) {
-          s.score += Math.round(120 * buffs.scoreMult);
-          onScoreTick(s.score, s.level);
-          onEarnStageKlonks(s.level);
-          stateRef.current = initLevel(s.level + 1, s.score);
-        }
-        if (s.py > H + 20) {
-          onRunFinished(s.score, s.level);
-          stateRef.current = initLevel(1, 0);
-        }
-        drawStyledHolik(ctx, { x: s.px, y: s.py, r: 13 }, activeHolik, now, true);
+        drawStyledHolik(ctx, { x: s.px, y: s.py, r: 13 }, curHolik, now, true);
       } else if (gameId === 'maze') {
-        const sp = 4.2 * buffs.speedMult;
-        let nx = s.px;
-        let ny = s.py;
-        if (keys.ArrowLeft || keys.KeyA) nx -= sp;
-        if (keys.ArrowRight || keys.KeyD) nx += sp;
-        if (keys.ArrowUp || keys.KeyW) ny -= sp;
-        if (keys.ArrowDown || keys.KeyS) ny += sp;
-        if (ptr.down) {
-          nx += Math.sign(ptr.x - s.px) * sp * 0.85;
-          ny += Math.sign(ptr.y - s.py) * sp * 0.85;
+        const { maze, cellW, cellH } = s;
+        if (playing) {
+          const sp = 3.8 * curBuffs.speedMult * dt;
+          let dx = 0;
+          let dy = 0;
+          if (keys.ArrowLeft || keys.KeyA || touch.dx < 0) dx -= sp;
+          if (keys.ArrowRight || keys.KeyD || touch.dx > 0) dx += sp;
+          if (keys.ArrowUp || keys.KeyW || touch.dy < 0) dy -= sp;
+          if (keys.ArrowDown || keys.KeyS || touch.dy > 0) dy += sp;
+          if (dx === 0 && dy === 0 && ptr.down) {
+            const ang = Math.atan2(ptr.y - s.py, ptr.x - s.px);
+            if (Math.hypot(ptr.x - s.px, ptr.y - s.py) > 6) {
+              dx = Math.cos(ang) * sp;
+              dy = Math.sin(ang) * sp;
+            }
+          }
+
+          const hitsWall = (cx: number, cy: number) => {
+            const r = Math.min(10, cellW * 0.28, cellH * 0.28);
+            for (let row = 0; row < maze.rows; row++) {
+              for (let col = 0; col < maze.cols; col++) {
+                if (maze.walls[row][col] !== 1) continue;
+                const wx = 20 + col * cellW;
+                const wy = 20 + row * cellH;
+                if (cx + r > wx && cx - r < wx + cellW && cy + r > wy && cy - r < wy + cellH) {
+                  return true;
+                }
+              }
+            }
+            return false;
+          };
+
+          // Axis-separated wall sliding prevents diagonal snagging
+          const tryX = Math.max(24, Math.min(W - 24, s.px + dx));
+          if (!hitsWall(tryX, s.py)) s.px = tryX;
+          const tryY = Math.max(24, Math.min(H - 24, s.py + dy));
+          if (!hitsWall(s.px, tryY)) s.py = tryY;
+
+          if (Math.hypot(s.px - s.goalX, s.py - s.goalY) < Math.min(cellW, cellH) * 0.45) {
+            const cleared = s.level;
+            s.score += Math.round(110 * curBuffs.scoreMult);
+            onScoreTickRef.current(s.score, cleared);
+            onEarnStageKlonksRef.current(cleared);
+            stateRef.current = buildLevelStateRef.current(cleared + 1, s.score, s.shield, s.lives);
+          }
         }
-        nx = Math.max(18, Math.min(W - 18, nx));
-        ny = Math.max(18, Math.min(H - 18, ny));
-        const collides = s.walls.some((w: any) => nx + 12 > w.x && nx - 12 < w.x + w.w && ny + 12 > w.y && ny - 12 < w.y + w.h);
-        if (!collides) {
-          s.px = nx;
-          s.py = ny;
+
+        ctx.fillStyle = '#7c3aed';
+        for (let row = 0; row < maze.rows; row++) {
+          for (let col = 0; col < maze.cols; col++) {
+            if (maze.walls[row][col] === 1) {
+              ctx.fillRect(20 + col * cellW, 20 + row * cellH, Math.ceil(cellW), Math.ceil(cellH));
+            }
+          }
         }
-        ctx.fillStyle = '#8b5cf6';
-        s.walls.forEach((w: any) => ctx.fillRect(w.x, w.y, w.w, w.h));
         ctx.fillStyle = '#22c55e';
         ctx.beginPath();
-        ctx.arc(s.goalX, s.goalY, 18, 0, Math.PI * 2);
+        ctx.arc(s.goalX, s.goalY, Math.min(16, cellW * 0.34), 0, Math.PI * 2);
         ctx.fill();
-        if (Math.hypot(s.px - s.goalX, s.py - s.goalY) < 28) {
-          s.score += Math.round(100 * buffs.scoreMult);
-          onScoreTick(s.score, s.level);
-          onEarnStageKlonks(s.level);
-          stateRef.current = initLevel(s.level + 1, s.score);
-        }
-        drawStyledHolik(ctx, { x: s.px, y: s.py, r: 12 }, activeHolik, now, true);
+        drawStyledHolik(ctx, { x: s.px, y: s.py, r: Math.min(11, cellW * 0.24) }, curHolik, now, true);
       } else if (gameId === 'tower') {
-        s.mover.x += s.mover.vx;
-        if (s.mover.x < 20 || s.mover.x + s.mover.w > W - 20) s.mover.vx *= -1;
-        if (s.dropReq || ptr.down) {
-          s.dropReq = false;
-          ptr.down = false;
-          const top = s.stack[s.stack.length - 1];
-          const overlapStart = Math.max(top.x, s.mover.x);
-          const overlapEnd = Math.min(top.x + top.w, s.mover.x + s.mover.w);
-          const newW = overlapEnd - overlapStart;
-          if (newW < 18) {
-            onRunFinished(s.score, s.level);
-            stateRef.current = initLevel(1, 0);
-            animId = requestAnimationFrame(frame);
-            return;
+        if (playing) {
+          s.mover.x += s.mover.vx * dt;
+          if (s.mover.x < 20) {
+            s.mover.x = 20;
+            s.mover.vx = Math.abs(s.mover.vx);
+          } else if (s.mover.x + s.mover.w > W - 20) {
+            s.mover.x = W - 20 - s.mover.w;
+            s.mover.vx = -Math.abs(s.mover.vx);
           }
-          const nextY = top.y - 26;
-          s.stack.push({ x: overlapStart, w: newW, y: nextY });
-          s.mover.w = newW;
-          s.score += Math.round(35 * buffs.scoreMult);
-          onScoreTick(s.score, s.level);
-          playTone(540 + s.stack.length * 30, 0.06, 'triangle', 0.05);
-          if (s.stack.length >= 9) {
-            onEarnStageKlonks(s.level);
-            stateRef.current = initLevel(s.level + 1, s.score);
+          if (s.dropReq || ptr.down) {
+            s.dropReq = false;
+            ptr.down = false;
+            const top = s.stack[s.stack.length - 1];
+            const slice = computeTowerSlice(top.x, top.w, s.mover.x, s.mover.w, 16);
+            if (!slice.hit) {
+              triggerGameOver(s);
+            } else {
+              const nextY = top.y - 26;
+              s.stack.push({ x: slice.x, w: slice.w, y: nextY });
+              s.mover.w = slice.w;
+              s.mover.x = slice.x > W / 2 ? 24 : W - slice.w - 24;
+              s.perfectStreak = slice.perfect ? s.perfectStreak + 1 : 0;
+              const pts = Math.round((slice.perfect ? 55 : 35) * curBuffs.scoreMult);
+              s.score += pts;
+              onScoreTickRef.current(s.score, s.level);
+              playTone(slice.perfect ? 780 : 540 + s.stack.length * 28, 0.07, 'triangle', 0.05);
+              if (s.stack.length >= 9) {
+                const cleared = s.level;
+                onEarnStageKlonksRef.current(cleared);
+                stateRef.current = buildLevelStateRef.current(cleared + 1, s.score, s.shield, s.lives);
+              }
+            }
           }
         }
         s.stack.forEach((b: any, idx: number) => {
@@ -1010,47 +1761,68 @@ const CanvasActionGame: React.FC<{
         const moverY = s.stack[s.stack.length - 1].y - 28;
         ctx.fillStyle = '#38bdf8';
         ctx.fillRect(s.mover.x, moverY, s.mover.w, 22);
-        drawStyledHolik(ctx, { x: s.mover.x + s.mover.w / 2, y: moverY - 14, r: 12 }, activeHolik, now, true);
+        drawStyledHolik(ctx, { x: s.mover.x + s.mover.w / 2, y: moverY - 14, r: 12 }, curHolik, now, true);
       } else {
         // dino
-        if ((s.jumpReq || ptr.down) && s.y >= H - 58) {
-          s.vy = -10.4;
-          s.jumpReq = false;
-          ptr.down = false;
-          playTone(520, 0.06, 'triangle', 0.04);
-        }
-        s.vy += 0.48;
-        s.y = Math.min(H - 56, s.y + s.vy);
-        ctx.fillStyle = '#f59e0b';
-        ctx.fillRect(0, H - 40, W, 6);
-        for (const c of s.cacti) {
-          c.x -= 5.2 + s.level * 0.4;
-          if (c.x < -30) {
-            c.x = W + 60 + Math.random() * 140;
-            c.passed = false;
+        if (playing) {
+          s.ducking = Boolean(keys.ArrowDown || keys.KeyS || touch.dy > 0);
+          if ((s.jumpReq || ptr.down) && s.y >= H - 58) {
+            s.vy = -10.5;
+            s.jumpReq = false;
+            ptr.down = false;
+            playTone(520, 0.06, 'triangle', 0.04);
           }
-          ctx.fillStyle = '#22c55e';
-          ctx.fillRect(c.x, H - 40 - c.h, c.w, c.h);
-          if (Math.abs(110 - (c.x + c.w / 2)) < 20 && s.y + 12 > H - 40 - c.h) {
-            onRunFinished(s.score, s.level);
-            stateRef.current = initLevel(1, 0);
-            animId = requestAnimationFrame(frame);
-            return;
-          }
-          if (!c.passed && c.x + c.w < 110) {
-            c.passed = true;
-            s.score += Math.round(35 * buffs.scoreMult);
-            s.passedInStage += 1;
-            onScoreTick(s.score, s.level);
-            if (s.passedInStage >= s.stageGoal) {
-              onEarnStageKlonks(s.level);
-              s.level += 1;
-              s.passedInStage = 0;
-              s.stageGoal = 4 + s.level;
+          s.vy += 0.48 * dt;
+          s.y = Math.min(H - 56, s.y + s.vy * dt);
+
+          for (const obs of s.obstacles) {
+            obs.x -= (5.2 + s.level * 0.4) * dt;
+            if (obs.x < -40) {
+              obs.x = W + 60 + Math.random() * 140;
+              obs.flying = s.level >= 2 && Math.random() < 0.35;
+              obs.h = obs.flying ? 22 : 34 + Math.floor(Math.random() * 14);
+              obs.passed = false;
+            }
+            const obsY = obs.flying ? H - 92 : H - 40 - obs.h;
+            const playerTop = s.ducking && s.y >= H - 62 ? s.y + 4 : s.y - 13;
+            const playerBottom = s.y + 13;
+            if (
+              Math.abs(110 - (obs.x + obs.w / 2)) < 20 &&
+              playerBottom > obsY + 2 &&
+              playerTop < obsY + obs.h
+            ) {
+              if (absorbOrLoseLife(s, now)) break;
+              obs.x = W + 120;
+            }
+            if (!obs.passed && obs.x + obs.w < 110) {
+              obs.passed = true;
+              s.score += Math.round(35 * curBuffs.scoreMult);
+              s.passedInStage += 1;
+              onScoreTickRef.current(s.score, s.level);
+              if (s.passedInStage >= s.stageGoal) {
+                const cleared = s.level;
+                s.level += 1;
+                s.passedInStage = 0;
+                s.stageGoal = 4 + s.level;
+                onEarnStageKlonksRef.current(cleared);
+              }
             }
           }
         }
-        drawStyledHolik(ctx, { x: 110, y: s.y, r: 15 }, activeHolik, now, true);
+        ctx.fillStyle = '#f59e0b';
+        ctx.fillRect(0, H - 40, W, 6);
+        for (const obs of s.obstacles) {
+          const obsY = obs.flying ? H - 92 : H - 40 - obs.h;
+          ctx.fillStyle = obs.flying ? '#a855f7' : '#22c55e';
+          ctx.fillRect(obs.x, obsY, obs.w, obs.h);
+        }
+        const drawR = s.ducking && s.y >= H - 62 ? 11 : 15;
+        drawStyledHolik(ctx, { x: 110, y: s.y + (15 - drawR), r: drawR }, curHolik, now, true);
+      }
+
+      hudFrames++;
+      if (hudFrames % 10 === 0 && phaseRef.current === 'PLAYING') {
+        syncHudFromStateRef.current(stateRef.current);
       }
 
       animId = requestAnimationFrame(frame);
@@ -1058,30 +1830,197 @@ const CanvasActionGame: React.FC<{
 
     animId = requestAnimationFrame(frame);
     return () => cancelAnimationFrame(animId);
-  }, [gameId, activeHolik, buffs.extraLives, buffs.scoreMult, buffs.speedMult, onEarnStageKlonks, onRunFinished, onScoreTick]);
+  }, [gameId]);
+
+  const guide = ACTION_GUIDE[gameId];
+  const needsDpad = gameId === 'snake' || gameId === 'maze';
+
+  const setSnakeOrMazeTouch = (dx: number, dy: number) => {
+    touchDirRef.current = { dx, dy };
+    if (gameId === 'snake') {
+      const st = stateRef.current;
+      st.turnQueue = enqueueSnakeTurn(st.turnQueue || [], { dx: st.dx, dy: st.dy }, { dx, dy });
+    }
+  };
 
   return (
-    <div className="relative rounded-2xl overflow-hidden border border-slate-700/70 bg-slate-950 shadow-2xl">
-      <canvas
-        ref={canvasRef}
-        data-testid={`canvas-game-${gameId}`}
-        onPointerDown={(e) => {
-          const rect = e.currentTarget.getBoundingClientRect();
-          pointerRef.current.x = ((e.clientX - rect.left) / rect.width) * 720;
-          pointerRef.current.y = ((e.clientY - rect.top) / rect.height) * 420;
-          pointerRef.current.down = true;
-        }}
-        onPointerMove={(e) => {
-          if (!pointerRef.current.down) return;
-          const rect = e.currentTarget.getBoundingClientRect();
-          pointerRef.current.x = ((e.clientX - rect.left) / rect.width) * 720;
-          pointerRef.current.y = ((e.clientY - rect.top) / rect.height) * 420;
-        }}
-        onPointerUp={() => {
-          pointerRef.current.down = false;
-        }}
-        className="w-full h-[400px] block touch-none cursor-crosshair"
-      />
+    <div className="space-y-3">
+      {/* Live Canvas Action HUD */}
+      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 rounded-2xl bg-slate-900/90 border border-slate-700/70 text-xs font-mono-tech">
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="font-extrabold text-white">{guide.title}</span>
+          <span className="text-sky-300 font-bold">שלב {hud.level}</span>
+          <span className="text-amber-300 font-bold">ניקוד: {hud.score}</span>
+          <span className="text-slate-300">יעד: {hud.progressText}</span>
+          {hud.lives > 1 && <span className="text-rose-300 font-bold">❤️ {hud.lives}</span>}
+          {hud.shield > 0 && <span className="text-cyan-300 font-bold">🛡️ {hud.shield}</span>}
+        </div>
+        <button
+          type="button"
+          onClick={() => resetAndStart('PLAYING')}
+          className="px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold cursor-pointer transition"
+        >
+          התחל מחדש
+        </button>
+      </div>
+
+      {/* Canvas Container */}
+      <div className="relative rounded-2xl overflow-hidden border border-slate-700/70 bg-slate-950 shadow-2xl">
+        <canvas
+          ref={canvasRef}
+          data-testid={`canvas-game-${gameId}`}
+          onPointerDown={(e) => {
+            if (phaseRef.current !== 'PLAYING') return;
+            const pos = getScaledCanvasCoords(
+              e.clientX,
+              e.clientY,
+              e.currentTarget.getBoundingClientRect(),
+              W,
+              H
+            );
+            pointerRef.current.x = pos.x;
+            pointerRef.current.y = pos.y;
+            pointerRef.current.down = true;
+          }}
+          onPointerMove={(e) => {
+            const pos = getScaledCanvasCoords(
+              e.clientX,
+              e.clientY,
+              e.currentTarget.getBoundingClientRect(),
+              W,
+              H
+            );
+            pointerRef.current.x = pos.x;
+            pointerRef.current.y = pos.y;
+            pointerRef.current.hover = true;
+          }}
+          onPointerUp={() => {
+            pointerRef.current.down = false;
+          }}
+          onPointerLeave={() => {
+            pointerRef.current.down = false;
+            pointerRef.current.hover = false;
+          }}
+          onPointerCancel={() => {
+            pointerRef.current.down = false;
+            pointerRef.current.hover = false;
+          }}
+          className="w-full aspect-[12/7] min-h-[210px] max-h-[430px] block touch-none cursor-crosshair"
+        />
+
+        {/* READY Overlay (solid dark scrim, no backdrop-blur) */}
+        {phase === 'READY' && (
+          <div className="absolute inset-0 bg-slate-950/88 flex flex-col items-center justify-center p-6 text-center gap-3">
+            <h4 className="text-2xl font-extrabold text-white">{guide.title}</h4>
+            <p className="text-xs sm:text-sm text-amber-300 font-bold">{guide.goal}</p>
+            <p className="text-xs text-slate-300 max-w-md">{guide.controls}</p>
+            <button
+              type="button"
+              data-testid={`btn-start-${gameId}`}
+              onClick={() => {
+                phaseRef.current = 'PLAYING';
+                setPhase('PLAYING');
+              }}
+              className="mt-1 px-7 py-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-sm cursor-pointer shadow-lg transition"
+            >
+              התחל משחק
+            </button>
+          </div>
+        )}
+
+        {/* GAME OVER Overlay (solid dark scrim, no backdrop-blur) */}
+        {phase === 'GAME_OVER' && (
+          <div className="absolute inset-0 bg-slate-950/92 flex flex-col items-center justify-center p-6 text-center gap-3">
+            <div className="text-2xl font-extrabold text-rose-400">המשחק הסתיים</div>
+            <div className="text-sm text-slate-200 font-mono-tech">
+              הגעת לשלב <strong className="text-sky-300">{hud.level}</strong> · ניקוד:{' '}
+              <strong className="text-amber-300">{hud.score}</strong>
+            </div>
+            <button
+              type="button"
+              data-testid={`btn-retry-${gameId}`}
+              onClick={() => resetAndStart('PLAYING')}
+              className="mt-1 px-6 py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-sm cursor-pointer shadow-lg transition"
+            >
+              שחק שוב
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Touch/Mobile Controls for directional / duck games */}
+      {needsDpad && (
+        <div dir="ltr" className="flex items-center justify-center gap-2 select-none">
+          <button
+            type="button"
+            onPointerDown={() => setSnakeOrMazeTouch(-1, 0)}
+            onPointerUp={() => (touchDirRef.current = { dx: 0, dy: 0 })}
+            onPointerLeave={() => (touchDirRef.current = { dx: 0, dy: 0 })}
+            onPointerCancel={() => (touchDirRef.current = { dx: 0, dy: 0 })}
+            className="min-w-[46px] min-h-[40px] rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-sm cursor-pointer"
+            aria-label="שמאלה"
+          >
+            ◀
+          </button>
+          <button
+            type="button"
+            onPointerDown={() => setSnakeOrMazeTouch(0, -1)}
+            onPointerUp={() => (touchDirRef.current = { dx: 0, dy: 0 })}
+            onPointerLeave={() => (touchDirRef.current = { dx: 0, dy: 0 })}
+            onPointerCancel={() => (touchDirRef.current = { dx: 0, dy: 0 })}
+            className="min-w-[46px] min-h-[40px] rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-sm cursor-pointer"
+            aria-label="למעלה"
+          >
+            ▲
+          </button>
+          <button
+            type="button"
+            onPointerDown={() => setSnakeOrMazeTouch(0, 1)}
+            onPointerUp={() => (touchDirRef.current = { dx: 0, dy: 0 })}
+            onPointerLeave={() => (touchDirRef.current = { dx: 0, dy: 0 })}
+            onPointerCancel={() => (touchDirRef.current = { dx: 0, dy: 0 })}
+            className="min-w-[46px] min-h-[40px] rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-sm cursor-pointer"
+            aria-label="למטה"
+          >
+            ▼
+          </button>
+          <button
+            type="button"
+            onPointerDown={() => setSnakeOrMazeTouch(1, 0)}
+            onPointerUp={() => (touchDirRef.current = { dx: 0, dy: 0 })}
+            onPointerLeave={() => (touchDirRef.current = { dx: 0, dy: 0 })}
+            onPointerCancel={() => (touchDirRef.current = { dx: 0, dy: 0 })}
+            className="min-w-[46px] min-h-[40px] rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-sm cursor-pointer"
+            aria-label="ימינה"
+          >
+            ▶
+          </button>
+        </div>
+      )}
+
+      {gameId === 'dino' && (
+        <div className="flex items-center justify-center gap-3">
+          <button
+            type="button"
+            onPointerDown={() => {
+              stateRef.current.jumpReq = true;
+            }}
+            className="px-5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-xs cursor-pointer"
+          >
+            קפוץ ⬆
+          </button>
+          <button
+            type="button"
+            onPointerDown={() => (touchDirRef.current.dy = 1)}
+            onPointerUp={() => (touchDirRef.current.dy = 0)}
+            onPointerLeave={() => (touchDirRef.current.dy = 0)}
+            onPointerCancel={() => (touchDirRef.current.dy = 0)}
+            className="px-5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs cursor-pointer"
+          >
+            התכופף ⬇
+          </button>
+        </div>
+      )}
     </div>
   );
 };

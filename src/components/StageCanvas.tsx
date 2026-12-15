@@ -474,7 +474,7 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
           className="w-full h-full block cursor-crosshair touch-none"
         />
 
-        <div className="pointer-events-none absolute top-3 right-3 px-3 py-1.5 rounded-xl bg-slate-950/80 backdrop-blur-md border border-slate-700/60 text-xs text-slate-200 flex items-center gap-2 shadow-md">
+        <div className="pointer-events-none absolute top-3 right-3 px-3 py-1.5 rounded-xl bg-slate-950/90 border border-slate-700/60 text-xs text-slate-200 flex items-center gap-2 shadow-md">
           <span className="text-amber-300" aria-hidden="true">●</span>
           <span id="hint-text">{TOOL_HINTS[tool]}</span>
         </div>
