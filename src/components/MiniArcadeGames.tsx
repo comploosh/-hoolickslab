@@ -189,10 +189,31 @@ const MemoryHolikGame: React.FC<{
     }
   };
 
+  const matchedPairs = cards.filter((c) => c.matched).length / 2;
+  const totalPairs = Math.max(1, cards.length / 2);
+  const memPct = Math.min(100, Math.round((matchedPairs / totalPairs) * 100));
+
   return (
     <div className="p-5 rounded-2xl bg-slate-950/90 border border-pink-500/30 space-y-4">
+      <div
+        data-testid="game-goal-banner"
+        className="rounded-xl bg-pink-950/35 border border-pink-400/35 px-3.5 py-2 flex flex-col gap-1.5"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span className="font-extrabold text-pink-200">
+            🎯 מטרת השלב: התאימו את כל {totalPairs} זוגות החוליקים
+          </span>
+          <span className="font-mono-tech tabular-nums font-bold text-amber-300">
+            {matchedPairs}/{totalPairs} זוגות ({memPct}%)
+          </span>
+        </div>
+        <div className="w-full h-2 rounded-full bg-slate-900 overflow-hidden">
+          <div className="h-full bg-gradient-to-l from-pink-400 to-amber-400 transition-all" style={{ width: `${memPct}%` }} />
+        </div>
+      </div>
+
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-300">
-        <span>חשפו זוגות חוליקים תואמים כדי לעבור שלב</span>
+        <span>הפכו קלפים ומצאו זוגות תואמים</span>
         <div className="flex items-center gap-3">
           <span className="font-mono-tech font-bold text-amber-300">
             שלב {level} · {score} נק׳ · {moves} מהלכים
@@ -252,11 +273,16 @@ const WhackHolikGame: React.FC<{
   const targetHits = 7 + level * 2;
 
   const latestRef = useRef({ score, level, phase });
+  const timeLeftRef = useRef(timeLeft);
   const onRunFinishedRef = useRef(onRunFinished);
   useEffect(() => {
     latestRef.current = { score, level, phase };
     onRunFinishedRef.current = onRunFinished;
   }, [score, level, phase, onRunFinished]);
+
+  useEffect(() => {
+    timeLeftRef.current = timeLeft;
+  }, [timeLeft]);
 
   useEffect(() => {
     if (phase !== 'PLAYING') return;
@@ -269,27 +295,28 @@ const WhackHolikGame: React.FC<{
     return () => clearInterval(t);
   }, [level, phase]);
 
-  // Countdown timer depends ONLY on phase so scoring does not reset the 1s tick interval
+  // Countdown timer depends ONLY on phase and avoids side-effects inside setState updaters
   useEffect(() => {
     if (phase !== 'PLAYING') return;
     const timer = setInterval(() => {
-      setTimeLeft((prev) => {
-        if (prev <= 1) {
-          setPhase('GAME_OVER');
-          onRunFinishedRef.current(latestRef.current.score, latestRef.current.level);
-          return 0;
-        }
-        return prev - 1;
-      });
+      const next = timeLeftRef.current - 1;
+      timeLeftRef.current = Math.max(0, next);
+      setTimeLeft(Math.max(0, next));
+      if (next <= 0) {
+        setPhase('GAME_OVER');
+        onRunFinishedRef.current(latestRef.current.score, latestRef.current.level);
+      }
     }, 1000);
     return () => clearInterval(timer);
   }, [phase]);
 
   const restart = () => {
+    const startSec = 25 + buffs.bonusTimeSec;
+    timeLeftRef.current = startSec;
     setLevel(1);
     setScore(0);
     setHitsInStage(0);
-    setTimeLeft(25 + buffs.bonusTimeSec);
+    setTimeLeft(startSec);
     setPhase('PLAYING');
     onScoreTick(0, 1);
   };
@@ -309,7 +336,9 @@ const WhackHolikGame: React.FC<{
         onEarnStageKlonks(level);
         setLevel((l) => l + 1);
         setHitsInStage(0);
-        setTimeLeft(25 + buffs.bonusTimeSec);
+        const resetSec = 25 + buffs.bonusTimeSec;
+        timeLeftRef.current = resetSec;
+        setTimeLeft(resetSec);
       } else {
         setHitsInStage(nextHits);
       }
@@ -320,12 +349,31 @@ const WhackHolikGame: React.FC<{
     }));
   };
 
+  const whackPct = Math.min(100, Math.round((hitsInStage / Math.max(1, targetHits)) * 100));
+
   return (
     <div className="relative p-5 rounded-2xl bg-slate-950/90 border border-yellow-500/30 space-y-4">
+      <div
+        data-testid="game-goal-banner"
+        className="rounded-xl bg-amber-950/35 border border-amber-400/35 px-3.5 py-2 flex flex-col gap-1.5"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span className="font-extrabold text-amber-200">
+            🎯 מטרת השלב: פגעו ב־{targetHits} חוליקים לפני שהזמן נגמר (הימנעו מפצצות)
+          </span>
+          <span className="font-mono-tech tabular-nums font-bold text-emerald-300">
+            {hitsInStage}/{targetHits} ({whackPct}%)
+          </span>
+        </div>
+        <div className="w-full h-2 rounded-full bg-slate-900 overflow-hidden">
+          <div className="h-full bg-gradient-to-l from-amber-400 to-emerald-400 transition-all" style={{ width: `${whackPct}%` }} />
+        </div>
+      </div>
+
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-300 font-mono-tech">
-        <span>הקליקו על החוליק והיזהרו מפצצות ({hitsInStage}/{targetHits} לשלב {level})</span>
+        <span>הקליקו על החוליק הזהוב והיזהרו מפצצות</span>
         <div className="flex items-center gap-3">
-          <span className="text-amber-300 font-bold">ניקוד: {score} · ⏱️ {timeLeft} שנ׳</span>
+          <span className="text-amber-300 font-bold">שלב {level} · ניקוד: {score} · ⏱️ {timeLeft} שנ׳</span>
           <button
             type="button"
             onClick={restart}
@@ -479,8 +527,27 @@ const SimonHolikGame: React.FC<{
     }
   };
 
+  const simonPct = Math.min(100, Math.round((userIdx / Math.max(1, seq.length)) * 100));
+
   return (
     <div className="p-5 rounded-2xl bg-slate-950/90 border border-sky-500/30 space-y-4 text-center">
+      <div
+        data-testid="game-goal-banner"
+        className="rounded-xl bg-sky-950/40 border border-sky-400/35 px-3.5 py-2 flex flex-col gap-1.5 text-right"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span className="font-extrabold text-sky-200">
+            🎯 מטרת השלב: זכרו וחזרו על רצף של {seq.length} גבישים זוהרים
+          </span>
+          <span className="font-mono-tech tabular-nums font-bold text-amber-300">
+            {userIdx}/{seq.length} ({simonPct}%)
+          </span>
+        </div>
+        <div className="w-full h-2 rounded-full bg-slate-900 overflow-hidden">
+          <div className="h-full bg-gradient-to-l from-sky-400 to-amber-400 transition-all" style={{ width: `${simonPct}%` }} />
+        </div>
+      </div>
+
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-300 font-mono-tech">
         <span>
           {phase === 'GAME_OVER'
@@ -592,10 +659,29 @@ const MathHolikGame: React.FC<{
     }
   };
 
+  const mathPct = Math.min(100, Math.round((solved / 5) * 100));
+
   return (
     <div className="p-6 rounded-2xl bg-slate-950/90 border border-lime-500/30 space-y-5 text-center">
+      <div
+        data-testid="game-goal-banner"
+        className="rounded-xl bg-lime-950/35 border border-lime-400/35 px-3.5 py-2 flex flex-col gap-1.5 text-right"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span className="font-extrabold text-lime-200">
+            🎯 מטרת השלב: פתרו 5 תרגילי חשבון נכונים בלי לאבד את כל הלבבות
+          </span>
+          <span className="font-mono-tech tabular-nums font-bold text-amber-300">
+            {solved}/5 ({mathPct}%)
+          </span>
+        </div>
+        <div className="w-full h-2 rounded-full bg-slate-900 overflow-hidden">
+          <div className="h-full bg-gradient-to-l from-lime-400 to-amber-400 transition-all" style={{ width: `${mathPct}%` }} />
+        </div>
+      </div>
+
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-300 font-mono-tech">
-        <span>פתרו 5 תרגילים לשלב ({solved}/5)</span>
+        <span>בחרו את התשובה הנכונה ({solved}/5)</span>
         <div className="flex items-center gap-3">
           <span className="text-rose-300 font-bold">❤️ {lives}/{maxLives}</span>
           <span className="text-amber-300 font-bold">שלב {level} · {score} נק׳</span>
@@ -667,30 +753,46 @@ const ClickerHolikGame: React.FC<{
   const [autoRate, setAutoRate] = useState(0);
   const [score, setScore] = useState(0);
   const goal = 20 + (level - 1) * 18;
-
   const powerCost = 12 * clickPower;
   const autoCost = 20 * (autoRate + 1);
 
+  const levelRef = useRef(level);
+  const energyRef = useRef(energy);
+  const scoreRef = useRef(score);
+  const onEarnStageKlonksRef = useRef(onEarnStageKlonks);
+  const onScoreTickRef = useRef(onScoreTick);
+  useEffect(() => {
+    onEarnStageKlonksRef.current = onEarnStageKlonks;
+    onScoreTickRef.current = onScoreTick;
+  }, [onEarnStageKlonks, onScoreTick]);
+
   const applyEnergyGain = useCallback(
     (gain: number) => {
-      setEnergy((prevEnergy) => {
-        const nextEnergy = prevEnergy + gain;
-        if (nextEnergy >= goal) {
-          onEarnStageKlonks(level);
-          setLevel((l) => l + 1);
-          return 0;
-        }
-        return nextEnergy;
-      });
+      const curLevel = levelRef.current;
+      const curGoal = 20 + (curLevel - 1) * 18;
       const gainedPts = Math.round(gain * 5 * buffs.scoreMult);
+      const nextScore = scoreRef.current + gainedPts;
+      scoreRef.current = nextScore;
+      setScore(nextScore);
       setSparks((sp) => sp + gain);
-      setScore((prev) => {
-        const nextScore = prev + gainedPts;
-        onScoreTick(nextScore, level);
-        return nextScore;
-      });
+
+      let nextEnergy = energyRef.current + gain;
+      if (nextEnergy >= curGoal) {
+        const cleared = curLevel;
+        const nextLevel = curLevel + 1;
+        levelRef.current = nextLevel;
+        energyRef.current = 0;
+        setLevel(nextLevel);
+        setEnergy(0);
+        onScoreTickRef.current(nextScore, nextLevel);
+        onEarnStageKlonksRef.current(cleared);
+      } else {
+        energyRef.current = nextEnergy;
+        setEnergy(nextEnergy);
+        onScoreTickRef.current(nextScore, curLevel);
+      }
     },
-    [buffs.scoreMult, goal, level, onEarnStageKlonks, onScoreTick]
+    [buffs.scoreMult]
   );
 
   useEffect(() => {
@@ -704,7 +806,7 @@ const ClickerHolikGame: React.FC<{
   const handleTap = () => {
     const gain = Math.max(1, Math.round(clickPower * buffs.powerMult));
     applyEnergyGain(gain);
-    playTone(460 + Math.min(400, energy * 5), 0.05, 'sine', 0.05);
+    playTone(460 + Math.min(400, energyRef.current * 5), 0.05, 'sine', 0.05);
   };
 
   const buyPowerUpgrade = () => {
@@ -725,8 +827,25 @@ const ClickerHolikGame: React.FC<{
 
   return (
     <div className="p-6 rounded-2xl bg-slate-950/90 border border-amber-500/35 space-y-5 text-center">
+      <div
+        data-testid="game-goal-banner"
+        className="rounded-xl bg-amber-950/35 border border-amber-400/35 px-3.5 py-2 flex flex-col gap-1.5 text-right"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span className="font-extrabold text-amber-200">
+            🎯 מטרת השלב: טענו את ליבת החוליק עד 100% ({goal} אנרגיה) לקבלת קלונקים
+          </span>
+          <span className="font-mono-tech tabular-nums font-bold text-emerald-300">
+            {energy}/{goal} ({pct}%)
+          </span>
+        </div>
+        <div className="w-full h-2 rounded-full bg-slate-900 overflow-hidden">
+          <div className="h-full bg-gradient-to-l from-amber-400 to-emerald-400 transition-all" style={{ width: `${pct}%` }} />
+        </div>
+      </div>
+
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-300 font-mono-tech">
-        <span>טענו את הליבה ושדרגו אוטומציה</span>
+        <span>הקליקו על הליבה ושדרגו אוטומציה</span>
         <span className="text-amber-300 font-bold">
           שלב {level} · ניקוד {score} · ⚡ {sparks} ניצוצות
         </span>
@@ -862,6 +981,7 @@ const CanvasActionGame: React.FC<{
     lives: 1,
     shield: buffs.shieldCharges,
     progressText: '0/5',
+    progressPct: 0,
   });
 
   const W = 720;
@@ -1069,14 +1189,37 @@ const CanvasActionGame: React.FC<{
   const syncHudFromState = useCallback(
     (s: Record<string, any>) => {
       let progressText = '';
-      if (gameId === 'snake') progressText = `${s.stageProgress}/${s.stageGoal}`;
-      else if (gameId === 'breakout') progressText = `${s.bricks.filter((b: any) => !b.alive).length}/${s.bricks.length}`;
-      else if (gameId === 'space') progressText = `${s.enemies.filter((e: any) => !e.alive).length}/${s.enemies.length}`;
-      else if (gameId === 'flappy' || gameId === 'dino') progressText = `${s.passedInStage}/${s.stageGoal}`;
-      else if (gameId === 'dodge' || gameId === 'survivor') progressText = `${Math.min(100, Math.round((s.timer / s.stageFrames) * 100))}%`;
-      else if (gameId === 'tower') progressText = `${s.stack.length - 1}/8`;
-      else if (gameId === 'maze') progressText = 'אל היעד';
-      else if (gameId === 'platformer') progressText = `${Math.max(0, Math.round(((H - s.py) / H) * 100))}%`;
+      let progressPct = 0;
+      if (gameId === 'snake') {
+        progressText = `${s.stageProgress}/${s.stageGoal}`;
+        progressPct = Math.round((s.stageProgress / Math.max(1, s.stageGoal)) * 100);
+      } else if (gameId === 'breakout') {
+        const broken = s.bricks.filter((b: any) => !b.alive).length;
+        progressText = `${broken}/${s.bricks.length}`;
+        progressPct = Math.round((broken / Math.max(1, s.bricks.length)) * 100);
+      } else if (gameId === 'space') {
+        const downed = s.enemies.filter((e: any) => !e.alive).length;
+        progressText = `${downed}/${s.enemies.length}`;
+        progressPct = Math.round((downed / Math.max(1, s.enemies.length)) * 100);
+      } else if (gameId === 'flappy' || gameId === 'dino') {
+        progressText = `${s.passedInStage}/${s.stageGoal}`;
+        progressPct = Math.round((s.passedInStage / Math.max(1, s.stageGoal)) * 100);
+      } else if (gameId === 'dodge' || gameId === 'survivor') {
+        progressPct = Math.min(100, Math.round((s.timer / Math.max(1, s.stageFrames)) * 100));
+        progressText = `${progressPct}%`;
+      } else if (gameId === 'tower') {
+        const floors = Math.max(0, s.stack.length - 1);
+        progressText = `${floors}/8`;
+        progressPct = Math.round((floors / 8) * 100);
+      } else if (gameId === 'maze') {
+        const dist = Math.hypot(s.goalX - s.px, s.goalY - s.py);
+        const startDist = Math.max(1, Math.hypot(s.goalX - (20 + (s.maze.start.c + 0.5) * s.cellW), s.goalY - (20 + (s.maze.start.r + 0.5) * s.cellH)));
+        progressPct = Math.max(0, Math.min(99, Math.round((1 - dist / startDist) * 100)));
+        progressText = `${progressPct}% אל הפורטל`;
+      } else if (gameId === 'platformer') {
+        progressPct = Math.max(0, Math.min(100, Math.round(((H - s.py) / (H - 26)) * 100)));
+        progressText = `${progressPct}% גובה`;
+      }
 
       setHud((prev) => {
         const nextLives = s.lives ?? 1;
@@ -1086,7 +1229,8 @@ const CanvasActionGame: React.FC<{
           prev.level === s.level &&
           prev.lives === nextLives &&
           prev.shield === nextShield &&
-          prev.progressText === progressText
+          prev.progressText === progressText &&
+          prev.progressPct === progressPct
         ) {
           return prev;
         }
@@ -1096,6 +1240,7 @@ const CanvasActionGame: React.FC<{
           lives: nextLives,
           shield: nextShield,
           progressText,
+          progressPct,
         };
       });
     },
@@ -1653,6 +1798,25 @@ const CanvasActionGame: React.FC<{
             triggerGameOver(s);
           }
         }
+        // Glowing finish portal zone at the top of the tower
+        ctx.save();
+        const goalGrad = ctx.createLinearGradient(0, 0, 0, 30);
+        goalGrad.addColorStop(0, 'rgba(251, 191, 36, 0.55)');
+        goalGrad.addColorStop(1, 'rgba(251, 191, 36, 0.0)');
+        ctx.fillStyle = goalGrad;
+        ctx.fillRect(0, 0, W, 30);
+        ctx.strokeStyle = '#fbbf24';
+        ctx.setLineDash([8, 6]);
+        ctx.beginPath();
+        ctx.moveTo(0, 26);
+        ctx.lineTo(W, 26);
+        ctx.stroke();
+        ctx.restore();
+        ctx.fillStyle = '#fde68a';
+        ctx.font = 'bold 12px "Heebo", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('★ שער הניצחון ★', W / 2, 18);
+
         for (const pl of s.plats) {
           ctx.fillStyle = pl.spring ? '#fbbf24' : '#14b8a6';
           ctx.fillRect(pl.x, pl.y, pl.w, 10);
@@ -1714,10 +1878,20 @@ const CanvasActionGame: React.FC<{
             }
           }
         }
+        const goalPulse = Math.min(18, cellW * 0.36) + Math.sin(now * 0.007) * 3;
+        ctx.strokeStyle = '#86efac';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(s.goalX, s.goalY, goalPulse, 0, Math.PI * 2);
+        ctx.stroke();
         ctx.fillStyle = '#22c55e';
         ctx.beginPath();
-        ctx.arc(s.goalX, s.goalY, Math.min(16, cellW * 0.34), 0, Math.PI * 2);
+        ctx.arc(s.goalX, s.goalY, Math.min(14, cellW * 0.3), 0, Math.PI * 2);
         ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.font = 'bold 10px "Heebo", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('יציאה', s.goalX, s.goalY + 3);
         drawStyledHolik(ctx, { x: s.px, y: s.py, r: Math.min(11, cellW * 0.24) }, curHolik, now, true);
       } else if (gameId === 'tower') {
         if (playing) {
@@ -1845,6 +2019,27 @@ const CanvasActionGame: React.FC<{
 
   return (
     <div className="space-y-3">
+      {/* Explicit Stage Goal Banner */}
+      <div
+        data-testid="game-goal-banner"
+        className="rounded-xl bg-slate-900/95 border border-sky-400/35 px-4 py-2 flex flex-col gap-1.5"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span className="font-extrabold text-sky-200">
+            🎯 מטרת השלב: {guide.goal}
+          </span>
+          <span className="font-mono-tech tabular-nums font-bold text-amber-300">
+            התקדמות: {hud.progressText}
+          </span>
+        </div>
+        <div className="w-full h-2 rounded-full bg-slate-800 overflow-hidden">
+          <div
+            className="h-full bg-gradient-to-l from-sky-400 via-amber-400 to-emerald-400 transition-all"
+            style={{ width: `${Math.min(100, Math.max(0, hud.progressPct))}%` }}
+          />
+        </div>
+      </div>
+
       {/* Live Canvas Action HUD */}
       <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 rounded-2xl bg-slate-900/90 border border-slate-700/70 text-xs font-mono-tech">
         <div className="flex flex-wrap items-center gap-3">

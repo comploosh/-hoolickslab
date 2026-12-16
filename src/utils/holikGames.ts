@@ -28,6 +28,7 @@ export interface GameCatalogItem {
   title: string;
   subtitle: string;
   badgeText: string;
+  stageGoalSummary: string;
   instructions: string;
   controlsHint: string;
   accentHex: string;
@@ -44,11 +45,12 @@ export const GAME_CATALOG: GameCatalogItem[] = [
   {
     id: 'minecraft',
     title: 'מיינקראפט חוליקים',
-    subtitle: 'כרה עפרות, בנה מבנים ושרוד בעולם קוביות שכולו חוליקים',
-    badgeText: 'בנייה והישרדות · חוליקים',
+    subtitle: 'כרה עפרות, בנה מבנים והגע למגדלור הזהב בעולם תלת־ממדי 3D שכולו חוליקים',
+    badgeText: 'עולם קוביות 3D',
+    stageGoalSummary: 'כרו את מכסת הבלוקים לשלב (או הפעילו את גביש המגדלור הזהוב) לקבלת קלונקים',
     instructions:
-      'זוזו בעולם הקוביות עם הדמות של החוליק שלכם, כרו עץ, אבן, זהב ויהלומים, בנו מחסה והשלימו משימות שלב לקבלת קלונקים.',
-    controlsHint: 'WASD / חצים לתנועה · קליק שמאלי לכרייה · קליק ימני או החלפת מצב לבנייה · 1–7 סרגל',
+      'שוטטו בעולם התלת־ממדי 3D עם החוליק שלכם, כרו עץ, אבן, פחם ויהלומים, בנו גשרים והשלימו את משימת הכרייה או הדליקו את המגדלור לקבלת קלונקים.',
+    controlsHint: 'WASD/חצים תנועה · גרירה מצלמה · קליק כרייה/בנייה · Q/E סיבוב · V החלפת מבט · 1–7 כלים',
     accentHex: '#22c55e',
   },
   {
@@ -56,6 +58,7 @@ export const GAME_CATALOG: GameCatalogItem[] = [
     title: 'שער החוליקים',
     subtitle: 'נתב נחיל חוליקים זוהרים דרך מכשולים אל מערבולת הזהב',
     badgeText: 'אסטרטגיה ופיזיקה',
+    stageGoalSummary: 'הובילו את מכסת החוליקים הנדרשת לתוך שער הזהב לפני שהזמן נגמר',
     instructions:
       'גררו על הבמה כדי למתוח מגני אנרגיה מחזירי חלקיקים. כוונו את זרם החוליקים אל שער הזהב והימנעו ממערבולות אדומות.',
     controlsHint: 'גרירת עכבר/מגע מותחת מחזיר אנרגיה (עד 4 פעילים בו־זמנית)',
@@ -66,6 +69,7 @@ export const GAME_CATALOG: GameCatalogItem[] = [
     title: 'לוכד החוליקים',
     subtitle: 'תפוס חוליקים נדירים בסל המגנטי ובנה רצפי ניקוד מהירים',
     badgeText: 'רפלקסים וזריזות',
+    stageGoalSummary: 'תפסו חוליקים בסל והגיעו ליעד הנקודות של השלב בלי לאבד את כל הלבבות',
     instructions:
       'הזיזו את הסל המגנטי בתחתית הבמה כדי ללכוד חוליקים נופלים — והתחמקו מפצצות הרשת הכהות.',
     controlsHint: 'הזזת עכבר/אצבע על הבמה או מקשי חצים / A-D',
@@ -76,6 +80,7 @@ export const GAME_CATALOG: GameCatalogItem[] = [
     title: 'קלע החוליק',
     subtitle: 'מתח, כוון מסלול בליסטי ופוצץ מטרות קריסטל בפיזיקה אמיתית',
     badgeText: 'דיוק וקליעה למטרה',
+    stageGoalSummary: 'פוצצו את כל מטרות הקריסטל בזירה לפני שנגמרים הכדורים',
     instructions:
       'משכו את החוליק אחורה מהקלע ושחררו לפגיעה בקריסטלים ובקופסאות בונוס.',
     controlsHint: 'לחיצה ומשיכה אחורה באזור הקלע ושחרור לשיגור',
@@ -86,6 +91,7 @@ export const GAME_CATALOG: GameCatalogItem[] = [
     title: 'נחש החוליקים',
     subtitle: 'אסוף חוליקי אנרגיה צבעוניים והגדל את השיירה מבלי להתנגש',
     badgeText: 'קלאסיקת ארקייד',
+    stageGoalSummary: 'אספו את מכסת אורבי האנרגיה הזהובים מבלי להתנגש בגוף הנחש',
     instructions: 'נווטו את נחש החוליקים ברשת ואספו אורבי קלונקים כדי לעבור שלבים.',
     controlsHint: 'חצים / WASD או כפתורי כיוון על המסך',
     accentHex: '#10b981',
@@ -95,6 +101,7 @@ export const GAME_CATALOG: GameCatalogItem[] = [
     title: 'שובר הבלוקים',
     subtitle: 'הדוף חוליק קופצני ושבור קירות פיקסלים צבעוניים',
     badgeText: 'פיזיקת מחבט',
+    stageGoalSummary: 'שברו את כל הלבנים הצבעוניות בזירה לפני שכל הכדורים נופלים',
     instructions: 'הניעו את המחבט והשמידו את כל הבלוקים בזירה לפני שהחוליק נופל.',
     controlsHint: 'הזזת עכבר/מגע או מקשי שמאלה/ימינה',
     accentHex: '#3b82f6',
@@ -104,6 +111,7 @@ export const GAME_CATALOG: GameCatalogItem[] = [
     title: 'מגיני הגלקסיה',
     subtitle: 'הגן על מושבת החוליקים מפלישת ספינות הפיקסל האפל',
     badgeText: 'יריות חלל',
+    stageGoalSummary: 'השמידו את כל ספינות האויב בגל לפני שינחתו או יפגעו בכם',
     instructions: 'זוזו ימינה ושמאלה וירו קרני אור כדי לעצור גלי אויבים.',
     controlsHint: 'עכבר/מגע או חצים וירי אוטומטי/רווח',
     accentHex: '#6366f1',
@@ -113,6 +121,7 @@ export const GAME_CATALOG: GameCatalogItem[] = [
     title: 'מעוף החוליק',
     subtitle: 'קפוץ בין עמודי לייזר זוהרים ושמור על גובה מושלם',
     badgeText: 'קצב ותזמון',
+    stageGoalSummary: 'עברו דרך מכסת השערים של השלב מבלי לפגוע בעמודים',
     instructions: 'לחצו כדי להניף כנפיים ולחלוף דרך הפתחים שבין המכשולים.',
     controlsHint: 'קליק / נגיעה / רווח לקפיצה',
     accentHex: '#38bdf8',
@@ -122,6 +131,7 @@ export const GAME_CATALOG: GameCatalogItem[] = [
     title: 'סופת המטאורים',
     subtitle: 'תמרן עם החוליק שלך והתחמק ממטר מטאורים בוערים',
     badgeText: 'הישרדות',
+    stageGoalSummary: 'התחמקו מהמטאורים ושרדו עד שסרגל הזמן מתמלא ל-100%',
     instructions: 'התחמקו מכל המטאורים ושרדו את מד ההישרדות כדי לסיים שלב.',
     controlsHint: 'עכבר/מגע או חצים / WASD',
     accentHex: '#f43f5e',
@@ -131,6 +141,7 @@ export const GAME_CATALOG: GameCatalogItem[] = [
     title: 'זיכרון חוליקים',
     subtitle: 'חשוף זוגות תואמים של חוליקים נדירים במינימום מהלכים',
     badgeText: 'חשיבה וזיכרון',
+    stageGoalSummary: 'מצאו והתאימו את כל זוגות החוליקים שעל הלוח כדי לעבור שלב',
     instructions: 'הפכו קלפים ומצאו את כל הזוגות התואמים של חוליקי המעבדה.',
     controlsHint: 'לחיצה על הקלפים לחשיפה',
     accentHex: '#ec4899',
@@ -140,6 +151,7 @@ export const GAME_CATALOG: GameCatalogItem[] = [
     title: 'תפוס ת׳חוליק',
     subtitle: 'הקלק במהירות על חוליקי הזהב המציצים מהמכתשים',
     badgeText: 'מהירות תגובה',
+    stageGoalSummary: 'תפסו את מכסת החוליקים לפני שהטיימר נגמר והיזהרו מפצצות',
     instructions: 'לחצו על חוליקי הזהב לפני שייעלמו והיזהרו מפיקסלים כהים.',
     controlsHint: 'קליק/נגיעה על חוליק זהב כשהוא מציץ',
     accentHex: '#eab308',
@@ -149,6 +161,7 @@ export const GAME_CATALOG: GameCatalogItem[] = [
     title: 'קפיצת המגדלים',
     subtitle: 'טפס גבוה על פלטפורמות מרחפות ואסוף כוכבי חוליק',
     badgeText: 'פלטפורמה',
+    stageGoalSummary: 'קפצו מעלה מפלטפורמה לפלטפורמה והגיעו אל שער הניצחון בראש המסך',
     instructions: 'קפצו ממדרגה למדרגה והגיעו לשער העליון בכל שלב.',
     controlsHint: 'חצים שמאלה/ימינה או קליק לצד שמאל/ימין',
     accentHex: '#14b8a6',
@@ -158,6 +171,7 @@ export const GAME_CATALOG: GameCatalogItem[] = [
     title: 'מבוך הפיקסל',
     subtitle: 'נווט את החוליק שלך דרך מסדרונות המבוך עד לפורטל היציאה',
     badgeText: 'ניווט ומבוכים',
+    stageGoalSummary: 'נווטו דרך המבוך והגיעו אל פורטל היציאה הירוק',
     instructions: 'מצאו את הדרך הקצרה אל שער היציאה הירוק במבוך.',
     controlsHint: 'חצים / WASD או כפתורי כיוון',
     accentHex: '#8b5cf6',
@@ -167,6 +181,7 @@ export const GAME_CATALOG: GameCatalogItem[] = [
     title: 'מגדל הקוביות',
     subtitle: 'הנח קומות מדויקות זו על גבי זו ובנה גורד שחקים חוליקי',
     badgeText: 'דיוק ושיווי משקל',
+    stageGoalSummary: 'הנחיתו 8 קומות מדויקות זו מעל זו להשלמת המגדל',
     instructions: 'לחצו ברגע שהפלטפורמה הנעה מיושרת בדיוק מעל המגדל.',
     controlsHint: 'קליק / רווח לעצירת הקומה',
     accentHex: '#f97316',
@@ -176,6 +191,7 @@ export const GAME_CATALOG: GameCatalogItem[] = [
     title: 'שורד הזירה',
     subtitle: 'הדוף נחילי צללים המתקרבים מכל עבר בשדה הקרב',
     badgeText: 'אקשן 360°',
+    stageGoalSummary: 'שרדו בזירה עד 100% בזמן שהחוליק יורה פולסים על אויבים קרובים',
     instructions: 'שמרו מרחק מהצללים בזמן שהחוליק שלכם משגר פולסי אור אוטומטיים.',
     controlsHint: 'עכבר/מגע או WASD לתנועה',
     accentHex: '#e11d48',
@@ -187,6 +203,7 @@ export const GAME_CATALOG: GameCatalogItem[] = [
     title: 'סימון הזוהר',
     subtitle: 'חזור על רצף הצלילים והאורות של ארבעת גבישי החוליק',
     badgeText: 'זיכרון מוזיקלי',
+    stageGoalSummary: 'צפו ברצף הגבישים והקליקו אותו מחדש בלי טעויות',
     instructions: 'צפו ברצף הצבעים המהבהב ולחצו עליהם בדיוק באותו סדר.',
     controlsHint: 'לחיצה על ארבעת הגבישים הזוהרים לפי הסדר',
     accentHex: '#0ea5e9',
@@ -197,6 +214,7 @@ export const GAME_CATALOG: GameCatalogItem[] = [
     title: 'מרוץ החשבון',
     subtitle: 'פתור תרגילי אנרגיה מהירים לפני שהשעון נגמר',
     badgeText: 'זריזות מחשבה',
+    stageGoalSummary: 'פתרו 5 משוואות חשבון נכונות לשלב לפני שנגמרים הלבבות',
     instructions: 'בחרו את התשובה הנכונה למשוואת החוליקים כדי להאיץ לשלב הבא.',
     controlsHint: 'קליק על התשובה הנכונה מבין 4 האפשרויות',
     accentHex: '#84cc16',
@@ -207,6 +225,7 @@ export const GAME_CATALOG: GameCatalogItem[] = [
     title: 'אימפריית הקליקים',
     subtitle: 'לחץ על הליבה והפעל שדרוגים אוטומטיים להשלמת שלבים',
     badgeText: 'שדרוגים ומהירות',
+    stageGoalSummary: 'מלאו את מד האנרגיה של הליבה ל-100% כדי לעלות שלב ולקבל קלונקים',
     instructions: 'מלאו את מד האנרגיה של השלב בעזרת לחיצות ושדרוגי הכפלה.',
     controlsHint: 'קליקים מהירים על החוליק המרכזי',
     accentHex: '#fbbf24',
@@ -217,6 +236,7 @@ export const GAME_CATALOG: GameCatalogItem[] = [
     title: 'ריצת החוליק',
     subtitle: 'רוץ על קו החול וקפוץ מעל קקטוסי קריסטל מדבריים',
     badgeText: 'ריצה אינסופית',
+    stageGoalSummary: 'עברו מעל מכסת המכשולים של השלב (קפיצה מעל קקטוסים והתכופפות מרחפנים)',
     instructions: 'קפצו בזמן מעל המכשולים והגיעו ליעד המרחק של כל שלב.',
     controlsHint: 'קליק / נגיעה / רווח / חץ למעלה לקפיצה',
     accentHex: '#f59e0b',

@@ -28,12 +28,14 @@ import type {
   ToolId,
 } from './types/holik';
 import { getMuted, initAudio, playTone, setMuted } from './utils/audio';
+import { aggregateGameBuffs, computeStageKlonkReward } from './utils/holikEconomy';
 import {
   decodeBase64Utf8,
   evaluateIfCondition,
   generateHolikIdentity,
   sanitizeClickodeProgram,
 } from './utils/holikIdentity';
+import { applyOptimisticKlonkReward, reconcileUserFromServer } from './utils/klonksSync';
 
 const MAX_PARTICLES = 450;
 const FULLSCREEN_TABS: TabId[] = ['articles', 'microscope', 'history', 'games', 'ai', 'admin'];
@@ -131,6 +133,18 @@ export default function App() {
     () => initialSessionRef.current?.userSeal ?? null
   );
   const authEpochRef = useRef(0);
+  const userSealRef = useRef<string | null>(userSeal);
+  const currentUserRef = useRef<SiteUser | null>(currentUser);
+  const userMutationSeqRef = useRef(0);
+  const userMutationQueueRef = useRef<Promise<unknown>>(Promise.resolve());
+
+  useEffect(() => {
+    userSealRef.current = userSeal;
+  }, [userSeal]);
+
+  useEffect(() => {
+    currentUserRef.current = currentUser;
+  }, [currentUser]);
 
   const [activeTab, setActiveTab] = useState<TabId>('sandbox');
   const [tool, setTool] = useState<ToolId>('spawn');
@@ -249,11 +263,13 @@ export default function App() {
     const epoch = authEpochRef.current;
 
     const sendHeartbeat = () => {
+      const seqAtStart = userMutationSeqRef.current;
+      const sealAtStart = userSealRef.current;
       const headers: Record<string, string> = {
         Authorization: `Bearer ${userToken}`,
       };
-      if (userSeal) {
-        headers['X-Holik-User-Seal'] = userSeal;
+      if (sealAtStart) {
+        headers['X-Holik-User-Seal'] = sealAtStart;
       }
       void fetch('/api/auth/heartbeat', {
         method: 'POST',
@@ -275,8 +291,24 @@ export default function App() {
             return;
           }
           if (res.ok && data?.ok && data.user) {
-            setCurrentUser(data.user);
-            if (typeof data.userSeal === 'string' && data.userSeal) {
+            if (userMutationSeqRef.current !== seqAtStart) {
+              return;
+            }
+            const merged = reconcileUserFromServer(currentUserRef.current, data.user, {
+              seqAtStart,
+              currentSeq: userMutationSeqRef.current,
+              allowLowerKlonks: false,
+            });
+            if (merged) {
+              currentUserRef.current = merged;
+              setCurrentUser(merged);
+            }
+            if (
+              typeof data.userSeal === 'string' &&
+              data.userSeal &&
+              (!currentUserRef.current || data.user.klonks >= currentUserRef.current.klonks)
+            ) {
+              userSealRef.current = data.userSeal;
               setUserSeal(data.userSeal);
             }
           }
@@ -291,10 +323,11 @@ export default function App() {
     return () => {
       clearInterval(heartbeat);
     };
-  }, [userToken, userSeal]);
+  }, [userToken]);
 
   const handleLogout = useCallback(() => {
     authEpochRef.current += 1;
+    userMutationSeqRef.current += 1;
     if (userToken) {
       void fetch('/api/auth/logout', {
         method: 'POST',
@@ -302,6 +335,8 @@ export default function App() {
       }).catch(() => {});
     }
     saveStoredAuthSession(null);
+    currentUserRef.current = null;
+    userSealRef.current = null;
     setCurrentUser(null);
     setUserToken(null);
     setUserSeal(null);
@@ -314,99 +349,169 @@ export default function App() {
   }, [userToken]);
 
   const handleEarnStageKlonks = useCallback(
-    async (gameId: HolikGameId, clearedLevel: number) => {
-      if (!userToken) return;
+    (gameId: HolikGameId, clearedLevel: number) => {
+      if (!userToken || !currentUserRef.current) return;
       const epoch = authEpochRef.current;
-      try {
-        const headers: Record<string, string> = {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${userToken}`,
-        };
-        if (userSeal) headers['X-Holik-User-Seal'] = userSeal;
-        const res = await fetch('/api/user/reward', {
-          method: 'POST',
-          headers,
-          body: JSON.stringify({ gameId, clearedLevel }),
-        });
-        if (!res.ok || authEpochRef.current !== epoch) return;
-        const data = (await res.json()) as { ok?: boolean; user?: SiteUser; userSeal?: string };
-        if (data.ok && data.user) {
-          setCurrentUser(data.user);
-          if (typeof data.userSeal === 'string' && data.userSeal) {
-            setUserSeal(data.userSeal);
+      const equipped = getHolikById(currentUserRef.current.activeHolikId);
+      const buffs = aggregateGameBuffs(equipped, gameId);
+      const expectedEarned = computeStageKlonkReward(clearedLevel, buffs.klonkBonusPct);
+
+      // Apply immediate optimistic Klonks update so UI never lags or stalls
+      userMutationSeqRef.current += 1;
+      const mySeq = userMutationSeqRef.current;
+      const optimisticUser = applyOptimisticKlonkReward(currentUserRef.current, expectedEarned);
+      currentUserRef.current = optimisticUser;
+      setCurrentUser(optimisticUser);
+      saveStoredAuthSession({
+        user: optimisticUser,
+        userToken,
+        userSeal: userSealRef.current,
+      });
+
+      const task = userMutationQueueRef.current.then(async () => {
+        if (authEpochRef.current !== epoch) return;
+        try {
+          const headers: Record<string, string> = {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${userToken}`,
+          };
+          if (userSealRef.current) {
+            headers['X-Holik-User-Seal'] = userSealRef.current;
           }
+          const res = await fetch('/api/user/reward', {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({
+              gameId,
+              clearedLevel,
+              klonkBonusPct: buffs.klonkBonusPct,
+            }),
+          });
+          if (!res.ok || authEpochRef.current !== epoch) return;
+          const data = (await res.json()) as { ok?: boolean; user?: SiteUser; userSeal?: string };
+          if (data.ok && data.user) {
+            if (typeof data.userSeal === 'string' && data.userSeal) {
+              userSealRef.current = data.userSeal;
+              setUserSeal(data.userSeal);
+            }
+            if (userMutationSeqRef.current === mySeq) {
+              const reconciled = reconcileUserFromServer(currentUserRef.current, data.user, {
+                seqAtStart: mySeq,
+                currentSeq: userMutationSeqRef.current,
+                allowLowerKlonks: false,
+              });
+              if (reconciled) {
+                currentUserRef.current = reconciled;
+                setCurrentUser(reconciled);
+              }
+            }
+          }
+        } catch {
+          // Keep optimistic local balance on transient network drops
         }
-      } catch {
-        // Ignore transient network errors
-      }
+      });
+      userMutationQueueRef.current = task.catch(() => {});
     },
-    [userToken, userSeal]
+    [userToken]
   );
 
   const handleBuyHolik = useCallback(
     async (holikId: string): Promise<{ ok: boolean; message?: string }> => {
       if (!userToken) return { ok: false, message: 'נדרשת התחברות.' };
       const epoch = authEpochRef.current;
-      try {
-        const headers: Record<string, string> = {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${userToken}`,
-        };
-        if (userSeal) headers['X-Holik-User-Seal'] = userSeal;
-        const res = await fetch('/api/user/buy-holik', {
-          method: 'POST',
-          headers,
-          body: JSON.stringify({ holikId }),
-        });
-        const data = (await res.json()) as {
-          ok?: boolean;
-          user?: SiteUser;
-          userSeal?: string;
-          message?: string;
-        };
-        if (res.ok && data.ok && data.user && authEpochRef.current === epoch) {
-          setCurrentUser(data.user);
-          if (typeof data.userSeal === 'string' && data.userSeal) {
-            setUserSeal(data.userSeal);
+      userMutationSeqRef.current += 1;
+      const mySeq = userMutationSeqRef.current;
+
+      const run = userMutationQueueRef.current.then(async (): Promise<{ ok: boolean; message?: string }> => {
+        try {
+          const headers: Record<string, string> = {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${userToken}`,
+          };
+          if (userSealRef.current) headers['X-Holik-User-Seal'] = userSealRef.current;
+          const res = await fetch('/api/user/buy-holik', {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({ holikId }),
+          });
+          const data = (await res.json()) as {
+            ok?: boolean;
+            user?: SiteUser;
+            userSeal?: string;
+            message?: string;
+          };
+          if (res.ok && data.ok && data.user && authEpochRef.current === epoch) {
+            if (typeof data.userSeal === 'string' && data.userSeal) {
+              userSealRef.current = data.userSeal;
+              setUserSeal(data.userSeal);
+            }
+            if (userMutationSeqRef.current === mySeq) {
+              currentUserRef.current = data.user;
+              setCurrentUser(data.user);
+            }
+            return { ok: true };
           }
-          return { ok: true };
+          return { ok: false, message: data.message || 'הרכישה נכשלה.' };
+        } catch {
+          return { ok: false, message: 'תקלת תקשורת עם השרת.' };
         }
-        return { ok: false, message: data.message || 'הרכישה נכשלה.' };
-      } catch {
-        return { ok: false, message: 'תקלת תקשורת עם השרת.' };
-      }
+      });
+      userMutationQueueRef.current = run.catch(() => {});
+      return run;
     },
-    [userToken, userSeal]
+    [userToken]
   );
 
   const handleEquipHolik = useCallback(
     async (holikId: string) => {
       if (!userToken) return;
       const epoch = authEpochRef.current;
-      try {
-        const headers: Record<string, string> = {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${userToken}`,
-        };
-        if (userSeal) headers['X-Holik-User-Seal'] = userSeal;
-        const res = await fetch('/api/user/equip-holik', {
-          method: 'POST',
-          headers,
-          body: JSON.stringify({ holikId }),
-        });
-        const data = (await res.json()) as { ok?: boolean; user?: SiteUser; userSeal?: string };
-        if (res.ok && data.ok && data.user && authEpochRef.current === epoch) {
-          setCurrentUser(data.user);
-          if (typeof data.userSeal === 'string' && data.userSeal) {
-            setUserSeal(data.userSeal);
-          }
-          playTone(660, 0.08, 'triangle', 0.06);
-        }
-      } catch {
-        // Ignore transient network errors
+      userMutationSeqRef.current += 1;
+      const mySeq = userMutationSeqRef.current;
+      if (currentUserRef.current && currentUserRef.current.unlockedHolikIds.includes(holikId)) {
+        const nextUser = { ...currentUserRef.current, activeHolikId: holikId };
+        currentUserRef.current = nextUser;
+        setCurrentUser(nextUser);
       }
+
+      const task = userMutationQueueRef.current.then(async () => {
+        try {
+          const headers: Record<string, string> = {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${userToken}`,
+          };
+          if (userSealRef.current) headers['X-Holik-User-Seal'] = userSealRef.current;
+          const res = await fetch('/api/user/equip-holik', {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({ holikId }),
+          });
+          const data = (await res.json()) as { ok?: boolean; user?: SiteUser; userSeal?: string };
+          if (res.ok && data.ok && data.user && authEpochRef.current === epoch) {
+            if (typeof data.userSeal === 'string' && data.userSeal) {
+              userSealRef.current = data.userSeal;
+              setUserSeal(data.userSeal);
+            }
+            if (userMutationSeqRef.current === mySeq) {
+              const reconciled = reconcileUserFromServer(currentUserRef.current, data.user, {
+                seqAtStart: mySeq,
+                currentSeq: userMutationSeqRef.current,
+                allowLowerKlonks: false,
+              });
+              if (reconciled) {
+                currentUserRef.current = reconciled;
+                setCurrentUser(reconciled);
+              }
+            }
+            playTone(660, 0.08, 'triangle', 0.06);
+          }
+        } catch {
+          // Ignore transient network errors
+        }
+      });
+      userMutationQueueRef.current = task.catch(() => {});
     },
-    [userToken, userSeal]
+    [userToken]
   );
 
   const syncParticleSnapshot = useCallback(() => {
@@ -837,7 +942,10 @@ export default function App() {
       <AuthGateScreen
         onAuthenticated={(user, token, seal) => {
           authEpochRef.current += 1;
+          userMutationSeqRef.current += 1;
           const nextSeal = seal ?? null;
+          currentUserRef.current = user;
+          userSealRef.current = nextSeal;
           saveStoredAuthSession({ user, userToken: token, userSeal: nextSeal });
           setCurrentUser(user);
           setUserToken(token);
@@ -1033,6 +1141,7 @@ export default function App() {
           {activeTab === 'games' && (
             <GamesPanel
               activeHolik={activeHolik}
+              klonks={currentUser.klonks}
               onEarnStageKlonks={handleEarnStageKlonks}
             />
           )}

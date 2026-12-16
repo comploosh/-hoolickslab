@@ -893,7 +893,10 @@ export default {
       const { user, deleted } = await findOrRestoreWorkerUser(env, db, info, extractWorkerUserSeal(request, body));
       if (deleted || !user) return jsonResponse({ ok: false, message: 'המשתמש לא נמצא.' }, 401);
       const level = Math.max(1, Math.floor(Number(body.clearedLevel || 1)));
-      const earned = 5 + Math.floor((level - 1) / 3) * 3;
+      const rawBonus = Number(body.klonkBonusPct || 0);
+      const safeBonus = Math.max(0, Math.min(200, Number.isFinite(rawBonus) ? rawBonus : 0));
+      const baseReward = 5 + Math.floor((level - 1) / 3) * 3;
+      const earned = Math.max(5, Math.round(baseReward * (1 + safeBonus / 100)));
       user.klonks = (user.klonks || 0) + earned;
       await saveWorkerDb(env, db);
       const pubUser = toPublicUser(user);

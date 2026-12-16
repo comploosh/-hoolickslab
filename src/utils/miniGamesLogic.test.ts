@@ -104,3 +104,14 @@ test('getSideMoreGames always returns exactly 4 distinct games excluding the cur
   assert.equal(sideForSimon.some((g) => g.id === 'simon'), false);
   assert.equal(new Set(sideForSimon.map((g) => g.id)).size, 4);
 });
+
+test('all 19 games in GAME_CATALOG define an explicit stageGoalSummary and minecraft is marked 3D', () => {
+  assert.equal(GAME_CATALOG.length, 19);
+  for (const game of GAME_CATALOG) {
+    assert.ok(game.stageGoalSummary.trim().length > 8, `Missing stageGoalSummary for ${game.id}`);
+  }
+  const mc = GAME_CATALOG.find((g) => g.id === 'minecraft');
+  assert.ok(mc);
+  assert.ok(mc.badgeText.includes('3D'));
+});
+

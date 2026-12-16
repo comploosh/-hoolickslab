@@ -132,6 +132,8 @@ interface HudSnapshot {
   shots: number;
   portalProgress: number;
   portalQuota: number;
+  targetsRemaining: number;
+  targetsTotal: number;
   magnetActive: boolean;
 }
 
@@ -144,6 +146,8 @@ const INITIAL_HUD: HudSnapshot = {
   shots: 8,
   portalProgress: 0,
   portalQuota: 10,
+  targetsRemaining: 5,
+  targetsTotal: 5,
   magnetActive: false,
 };
 
@@ -201,6 +205,7 @@ function drawLivingHolik(
 
 export interface GamesPanelProps {
   activeHolik: HolikDef;
+  klonks?: number;
   onEarnStageKlonks?: (gameId: HolikGameId, clearedLevel: number) => void;
   dailyRecordsOverride?: HolikGamesLeaderboard | null;
   onSubmitDailyRun?: (
@@ -215,6 +220,7 @@ export interface GamesPanelProps {
 
 export const GamesPanel: React.FC<GamesPanelProps> = ({
   activeHolik,
+  klonks,
   onEarnStageKlonks,
   dailyRecordsOverride,
   onSubmitDailyRun,
@@ -298,6 +304,7 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
     slingPullY: 340,
     projectile: null as SlingshotProjectile | null,
     targets: [] as SlingshotTarget[],
+    targetsTotal: 5,
     slingshotBumper: { x1: 370, y1: 180, x2: 370, y2: 310 },
   });
 
@@ -422,6 +429,7 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
         mode === 'daily' ? dailyDateKey : null
       );
       eng.targets = layout.targets.map((t) => ({ ...t }));
+      eng.targetsTotal = Math.max(1, eng.targets.length);
       eng.slingshotBumper = { ...layout.bumper };
     },
     [dailyDateKey]
@@ -616,6 +624,8 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
         shots: eng.shots,
         portalProgress: 0,
         portalQuota: eng.portalQuota,
+        targetsRemaining: eng.targets.length,
+        targetsTotal: Math.max(1, eng.targetsTotal),
         magnetActive: eng.magnetTimer > 0,
       });
       setLastRunResult(null);
@@ -1476,6 +1486,8 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
         hudSyncAccum = 0;
         const nextTime = Math.ceil(eng.timeLeft);
         const nextMagnet = eng.magnetTimer > 0;
+        const nextTargetsRemaining = eng.targets.length;
+        const nextTargetsTotal = Math.max(1, eng.targetsTotal);
         setHud((prev) => {
           if (
             prev.score === eng.score &&
@@ -1486,6 +1498,8 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
             prev.shots === eng.shots &&
             prev.portalProgress === eng.portalProgress &&
             prev.portalQuota === eng.portalQuota &&
+            prev.targetsRemaining === nextTargetsRemaining &&
+            prev.targetsTotal === nextTargetsTotal &&
             prev.magnetActive === nextMagnet
           ) {
             return prev;
@@ -1499,6 +1513,8 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
             shots: eng.shots,
             portalProgress: eng.portalProgress,
             portalQuota: eng.portalQuota,
+            targetsRemaining: nextTargetsRemaining,
+            targetsTotal: nextTargetsTotal,
             magnetActive: nextMagnet,
           };
         });
@@ -1809,8 +1825,16 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
               </div>
             </div>
 
-            {/* Corner Button: עוד משחקים (4) */}
-            <div>
+            {/* Corner Button: עוד משחקים (4) + Klonks Balance */}
+            <div className="flex flex-wrap items-center gap-2.5">
+              {typeof klonks === 'number' && (
+                <div
+                  data-testid="games-klonks-balance"
+                  className="px-3.5 py-2 rounded-xl bg-amber-500/15 border border-amber-400/40 text-amber-200 text-xs sm:text-sm font-extrabold font-mono-tech tabular-nums"
+                >
+                  🪙 {formatKlonks(klonks)}
+                </div>
+              )}
               <button
                 id="btn-extra-games"
                 type="button"
@@ -1921,7 +1945,7 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
                 >
                   <div className="w-full flex items-center justify-between text-[10px]">
                     <span className={isMinecraft ? 'text-emerald-300 font-bold' : 'text-slate-400'}>
-                      {isMinecraft ? 'עולם קוביות 2D' : item.badgeText}
+                      {item.badgeText}
                     </span>
                     {gameAbilities.length > 0 && (
                       <span
@@ -1997,6 +2021,14 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
               <div className="px-3 py-1.5 rounded-xl bg-amber-500/15 border border-amber-400/35 text-amber-200 font-bold tabular-nums">
                 פרס שלב: {formatKlonks(computeStageKlonkReward(Math.max(1, hud.level), aggregateGameBuffs(activeHolik, enteredGame).klonkBonusPct))}
               </div>
+              {typeof klonks === 'number' && (
+                <div
+                  data-testid="games-klonks-balance"
+                  className="px-3 py-1.5 rounded-xl bg-emerald-500/15 border border-emerald-400/35 text-emerald-200 font-extrabold font-mono-tech tabular-nums"
+                >
+                  🪙 {formatKlonks(klonks)}
+                </div>
+              )}
             </div>
           </div>
 
@@ -2006,6 +2038,40 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
             <div className="lg:col-span-8 flex flex-col gap-3">
               {enteredGame === 'portal' || enteredGame === 'catcher' || enteredGame === 'slingshot' ? (
                 <>
+                  {/* Explicit Stage Goal Banner for Physics Games */}
+                  {(() => {
+                    const catcherMod = hud.score % 180;
+                    const slingshotHit = Math.max(0, hud.targetsTotal - hud.targetsRemaining);
+                    const pct =
+                      selectedGame === 'portal'
+                        ? Math.min(100, Math.round((hud.portalProgress / Math.max(1, hud.portalQuota)) * 100))
+                        : selectedGame === 'catcher'
+                          ? Math.min(100, Math.round((catcherMod / 180) * 100))
+                          : Math.min(100, Math.round((slingshotHit / Math.max(1, hud.targetsTotal)) * 100));
+                    const goalText =
+                      selectedGame === 'portal'
+                        ? `הכניסו ${hud.portalQuota} חוליקים לפורטל הזהוב (${hud.portalProgress}/${hud.portalQuota})`
+                        : selectedGame === 'catcher'
+                          ? `צברו 180 נק׳ למעבר שלב (${catcherMod}/180 נק׳ · עוד ${180 - catcherMod})`
+                          : `פוצצו את כל ${hud.targetsTotal} המטרות (${slingshotHit}/${hud.targetsTotal})`;
+                    return (
+                      <div
+                        data-testid="game-goal-banner"
+                        className="rounded-xl bg-amber-500/10 border border-amber-400/35 px-3.5 py-2 flex items-center justify-between gap-3"
+                      >
+                        <div className="text-xs font-extrabold text-amber-200">
+                          🎯 מטרת שלב {hud.level}: <span className="text-white">{goalText}</span>
+                        </div>
+                        <div className="w-28 sm:w-36 h-2 rounded-full bg-slate-900 overflow-hidden shrink-0">
+                          <div
+                            className="h-full bg-gradient-to-l from-emerald-400 to-amber-400 transition-all duration-200"
+                            style={{ width: `${pct}%` }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })()}
+
                   {/* Physics Game Top HUD Bar */}
                   <div className="glass-panel rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
                     <div className="flex flex-wrap items-center gap-3 text-xs sm:text-sm">
@@ -2139,6 +2205,9 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
                             <p className="text-sm text-slate-300 leading-relaxed">
                               {activeMeta.instructions}
                             </p>
+                            <div className="rounded-xl bg-amber-500/15 border border-amber-400/35 px-3 py-2 text-xs font-extrabold text-amber-200">
+                              🎯 מטרת השלב: {activeMeta.stageGoalSummary}
+                            </div>
                           </div>
 
                           <p className="text-xs text-slate-400 border-y border-slate-800 py-2.5">
