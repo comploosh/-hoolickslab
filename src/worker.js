@@ -654,22 +654,30 @@ async function handleGeminiRequest(request, env) {
   }
 }
 
-const SITEMAP_XML = `<?xml version="1.0" encoding="UTF-8"?>
+const DEFAULT_PUBLIC_ORIGIN = 'https://hoolickslab.comploo-sh.workers.dev';
+
+function buildSitemapXml(origin) {
+  const base = (origin || DEFAULT_PUBLIC_ORIGIN).replace(/\/+$/, '');
+  return `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url>
-    <loc>https://hoolickslab.comploo-sh.workers.dev/</loc>
-    <lastmod>2026-12-11</lastmod>
+    <loc>${base}/</loc>
+    <lastmod>2026-12-16</lastmod>
     <changefreq>weekly</changefreq>
     <priority>1.0</priority>
   </url>
 </urlset>
 `;
+}
 
-const ROBOTS_TXT = `User-agent: *
+function buildRobotsTxt(origin) {
+  const base = (origin || DEFAULT_PUBLIC_ORIGIN).replace(/\/+$/, '');
+  return `User-agent: *
 Allow: /
 
-Sitemap: https://hoolickslab.comploo-sh.workers.dev/sitemap.xml
+Sitemap: ${base}/sitemap.xml
 `;
+}
 
 function verifyAdminPassword(candidate, expected) {
   if (typeof candidate !== 'string' || typeof expected !== 'string') {
@@ -700,15 +708,25 @@ export default {
     const p = url.pathname;
 
     if (p === '/sitemap.xml' && (request.method === 'GET' || request.method === 'HEAD')) {
-      return new Response(request.method === 'HEAD' ? null : SITEMAP_XML, {
+      const xml = buildSitemapXml(url.origin);
+      return new Response(request.method === 'HEAD' ? null : xml, {
         status: 200,
-        headers: { 'Content-Type': 'application/xml; charset=utf-8', 'Cache-Control': 'public, max-age=3600' },
+        headers: {
+          'Content-Type': 'application/xml; charset=utf-8',
+          'Cache-Control': 'public, max-age=3600',
+          'X-Content-Type-Options': 'nosniff',
+        },
       });
     }
     if (p === '/robots.txt' && (request.method === 'GET' || request.method === 'HEAD')) {
-      return new Response(request.method === 'HEAD' ? null : ROBOTS_TXT, {
+      const txt = buildRobotsTxt(url.origin);
+      return new Response(request.method === 'HEAD' ? null : txt, {
         status: 200,
-        headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'public, max-age=3600' },
+        headers: {
+          'Content-Type': 'text/plain; charset=utf-8',
+          'Cache-Control': 'public, max-age=3600',
+          'X-Content-Type-Options': 'nosniff',
+        },
       });
     }
 
@@ -1059,6 +1077,22 @@ export default {
 
     if (p === '/api/gemini' && request.method === 'POST') {
       return handleGeminiRequest(request, env);
+    }
+    if ((p === '/' || p === '/index.html') && (request.method === 'GET' || request.method === 'HEAD')) {
+      const assetRes = await env.ASSETS.fetch(request);
+      const contentType = assetRes.headers.get('Content-Type') || '';
+      if (
+        assetRes.ok &&
+        contentType.includes('text/html') &&
+        url.origin !== DEFAULT_PUBLIC_ORIGIN &&
+        request.method === 'GET'
+      ) {
+        const html = (await assetRes.text()).replaceAll(DEFAULT_PUBLIC_ORIGIN, url.origin);
+        const headers = new Headers(assetRes.headers);
+        headers.delete('Content-Length');
+        return new Response(html, { status: assetRes.status, headers });
+      }
+      return assetRes;
     }
     return env.ASSETS.fetch(request);
   },

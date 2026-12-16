@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import worker from '../worker.js';
 import {
   computeProximityLinks,
   decodeBase64Utf8,
@@ -499,3 +502,75 @@ test('getSessionSecret reads SESSION_SECRET from env or uses strong CSPRNG runti
   }
 });
 
+test('Cloudflare Worker serves /robots.txt and /sitemap.xml directly without falling back to ASSETS/index.html, and index.html has valid SEO metadata', async () => {
+  let assetsCalls = 0;
+  const mockEnv = {
+    ASSETS: {
+      async fetch(req: Request) {
+        assetsCalls++;
+        const p = new URL(req.url).pathname;
+        if (p === '/' || p === '/index.html') {
+          const html = fs.readFileSync(path.resolve(process.cwd(), 'index.html'), 'utf8');
+          return new Response(html, {
+            status: 200,
+            headers: { 'Content-Type': 'text/html; charset=utf-8' },
+          });
+        }
+        return new Response('Not Found', { status: 404 });
+      },
+    },
+  };
+
+  // 1. /robots.txt
+  const robotsRes = await worker.fetch(
+    new Request('https://hoolickslab.comploo-sh.workers.dev/robots.txt'),
+    mockEnv
+  );
+  assert.equal(robotsRes.status, 200);
+  assert.equal(robotsRes.headers.get('Content-Type'), 'text/plain; charset=utf-8');
+  const robotsBody = await robotsRes.text();
+  assert.match(robotsBody, /User-agent:\s*\*/);
+  assert.match(robotsBody, /Allow:\s*\//);
+  assert.match(robotsBody, /Sitemap:\s*https:\/\/hoolickslab\.comploo-sh\.workers\.dev\/sitemap\.xml/);
+  assert.equal(assetsCalls, 0);
+
+  // 2. /sitemap.xml
+  const sitemapRes = await worker.fetch(
+    new Request('https://hoolickslab.comploo-sh.workers.dev/sitemap.xml'),
+    mockEnv
+  );
+  assert.equal(sitemapRes.status, 200);
+  assert.equal(sitemapRes.headers.get('Content-Type'), 'application/xml; charset=utf-8');
+  const sitemapBody = await sitemapRes.text();
+  assert.match(sitemapBody, /^<\?xml version="1\.0" encoding="UTF-8"\?>/);
+  assert.match(sitemapBody, /<loc>https:\/\/hoolickslab\.comploo-sh\.workers\.dev\/<\/loc>/);
+  assert.equal(assetsCalls, 0);
+
+  // 3. HEAD requests work cleanly without body or ASSETS hit
+  const robotsHead = await worker.fetch(
+    new Request('https://hoolickslab.comploo-sh.workers.dev/robots.txt', { method: 'HEAD' }),
+    mockEnv
+  );
+  assert.equal(robotsHead.status, 200);
+  assert.equal(assetsCalls, 0);
+
+  // 4. Custom domain / alternate origin rewrites canonical & sitemap URL dynamically
+  const customRobots = await worker.fetch(new Request('https://holiks.example.com/robots.txt'), mockEnv);
+  assert.match(await customRobots.text(), /Sitemap:\s*https:\/\/holiks\.example\.com\/sitemap\.xml/);
+  const customHome = await worker.fetch(new Request('https://holiks.example.com/'), mockEnv);
+  const customHtml = await customHome.text();
+  assert.match(customHtml, /<link rel="canonical" href="https:\/\/holiks\.example\.com\/"/);
+
+  // 5. wrangler.jsonc routes /robots.txt and /sitemap.xml to Worker first
+  const wrangler = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'wrangler.jsonc'), 'utf8'));
+  assert.ok(Array.isArray(wrangler.assets?.run_worker_first));
+  assert.ok(wrangler.assets.run_worker_first.includes('/robots.txt'));
+  assert.ok(wrangler.assets.run_worker_first.includes('/sitemap.xml'));
+
+  // 6. index.html includes canonical, robots index/follow, and branded Hebrew title & description
+  const indexHtml = fs.readFileSync(path.resolve(process.cwd(), 'index.html'), 'utf8');
+  assert.match(indexHtml, /<meta name="robots" content="index, follow"/);
+  assert.match(indexHtml, /<link rel="canonical" href="https:\/\/hoolickslab\.comploo-sh\.workers\.dev\/"/);
+  assert.match(indexHtml, /<title>.*מעבדת החוליקים.*<\/title>/);
+  assert.match(indexHtml, /<meta[\s\S]*name="description"[\s\S]*מעבדת החוליקים/);
+});

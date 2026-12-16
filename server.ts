@@ -362,31 +362,59 @@ async function handleBattleDirector(req: express.Request, res: express.Response)
   }
 }
 
-const SITEMAP_XML = `<?xml version="1.0" encoding="UTF-8"?>
+const DEFAULT_PUBLIC_ORIGIN = 'https://hoolickslab.comploo-sh.workers.dev';
+
+function resolveRequestOrigin(req: express.Request): string {
+  const protoHeader = req.headers['x-forwarded-proto'];
+  const proto =
+    (typeof protoHeader === 'string' ? protoHeader.split(',')[0].trim() : '') ||
+    req.protocol ||
+    'https';
+  const hostHeader = req.headers['x-forwarded-host'];
+  const host =
+    (typeof hostHeader === 'string' ? hostHeader.split(',')[0].trim() : '') ||
+    req.get('host');
+  if (host) {
+    return `${proto}://${host}`.replace(/\/+$/, '');
+  }
+  const appUrl = typeof process.env.APP_URL === 'string' ? process.env.APP_URL.trim() : '';
+  if (appUrl && appUrl !== 'MY_APP_URL') {
+    return appUrl.replace(/\/+$/, '');
+  }
+  return DEFAULT_PUBLIC_ORIGIN;
+}
+
+function buildServerSitemapXml(origin: string): string {
+  return `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url>
-    <loc>https://hoolickslab.comploo-sh.workers.dev/</loc>
-    <lastmod>2026-12-11</lastmod>
+    <loc>${origin}/</loc>
+    <lastmod>2026-12-16</lastmod>
     <changefreq>weekly</changefreq>
     <priority>1.0</priority>
   </url>
 </urlset>
 `;
+}
 
-const ROBOTS_TXT = `User-agent: *
+function buildServerRobotsTxt(origin: string): string {
+  return `User-agent: *
 Allow: /
 
-Sitemap: https://hoolickslab.comploo-sh.workers.dev/sitemap.xml
+Sitemap: ${origin}/sitemap.xml
 `;
+}
 
-app.get('/sitemap.xml', (_req, res) => {
+app.get('/sitemap.xml', (req, res) => {
   res.setHeader('Content-Type', 'application/xml; charset=utf-8');
-  res.send(SITEMAP_XML);
+  res.setHeader('Cache-Control', 'public, max-age=3600');
+  res.send(buildServerSitemapXml(resolveRequestOrigin(req)));
 });
 
-app.get('/robots.txt', (_req, res) => {
+app.get('/robots.txt', (req, res) => {
   res.setHeader('Content-Type', 'text/plain; charset=utf-8');
-  res.send(ROBOTS_TXT);
+  res.setHeader('Cache-Control', 'public, max-age=3600');
+  res.send(buildServerRobotsTxt(resolveRequestOrigin(req)));
 });
 
 function extractUserSeal(req: express.Request): string | undefined {
