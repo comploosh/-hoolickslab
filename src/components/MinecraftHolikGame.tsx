@@ -1,15 +1,22 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import type { HolikDef } from '../types/holik';
 import { playTone } from '../utils/audio';
 import { aggregateGameBuffs } from '../utils/holikEconomy';
 import {
-  BEACON_CRYSTAL_PROGRESS,
   blockOverlapsPlayer,
+  canCraftRecipe,
+  CRAFT_RECIPES,
+  type CraftRecipeId,
+  craftRecipe,
   createMinecraft3DWorld,
+  createStarterGearState,
+  evaluateSwordSwing,
   findSurfaceY,
+  type GearAndInventoryState,
   getBlock,
+  getBlockResourceDrops,
   getExposedBlocks,
   HOTBAR_ITEMS,
   inWorldBounds,
@@ -17,11 +24,18 @@ import {
   MC3D_SY,
   MC3D_SZ,
   type Minecraft3DWorldData,
+  PICKAXE_SPECS,
+  type PickaxeTierId,
   PLAYER_EYE_HEIGHT,
   type PlayerState3D,
   raycastVoxel,
+  RESOURCE_META,
+  type ResourceId,
   setBlock,
+  type StageQuest,
   stepPlayerPhysics3D,
+  SWORD_SPECS,
+  type SwordTierId,
   TILE_INFO,
   type TileType,
 } from '../utils/minecraft3dWorld';
@@ -33,9 +47,12 @@ interface MinecraftHolikGameProps {
   onRunFinished?: (score: number, level: number) => void;
 }
 
+type MobKind = 'villager' | 'creeper' | 'ranger' | 'boss';
+
 interface Mob3D {
   id: number;
-  kind: 'villager' | 'creeper';
+  kind: MobKind;
+  name: string;
   x: number;
   y: number;
   z: number;
@@ -43,8 +60,23 @@ interface Mob3D {
   vz: number;
   dirAngle: number;
   hp: number;
+  maxHp: number;
   flashTimer: number;
+  attackCooldown: number;
+  telegraphTimer: number;
+  koTimer: number;
   mesh: THREE.Group;
+}
+
+interface EnemyOrb {
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  life: number;
+  mesh: THREE.Mesh;
 }
 
 interface BreakParticle {
@@ -89,6 +121,38 @@ const CREEPER_HOLIK: HolikDef = {
   glowColor: '#4ade80',
   accessory: 'none',
   effect: 'pixel_glitch',
+  abilities: [],
+};
+
+const RANGER_HOLIK: HolikDef = {
+  id: 'mc_ranger',
+  index: 0,
+  name: 'צלף אובסידיאן',
+  description: '',
+  tier: 'epic',
+  isStarter: false,
+  price: 0,
+  baseColor: '#7c3aed',
+  accentColor: '#312e81',
+  glowColor: '#c4b5fd',
+  accessory: 'wizard_hat',
+  effect: 'aurora_pulse',
+  abilities: [],
+};
+
+const BOSS_HOLIK: HolikDef = {
+  id: 'mc_boss',
+  index: 0,
+  name: 'מלך הקריפרים',
+  description: '',
+  tier: 'legendary',
+  isStarter: false,
+  price: 0,
+  baseColor: '#dc2626',
+  accentColor: '#18181b',
+  glowColor: '#fbbf24',
+  accessory: 'crown',
+  effect: 'solar_flare',
   abilities: [],
 };
 
@@ -158,7 +222,6 @@ function createVoxelTexture(tile: Exclude<TileType, 0>): THREE.CanvasTexture {
     for (let x = 0; x < size; x++) {
       const r = seededNoise(x, y, tile * 13);
       if (tile === 1) {
-        // Vertical side face of grass: lush green top overhang + rich brown soil below
         if (y < 4) {
           ctx.fillStyle = r > 0.5 ? '#22c55e' : r > 0.2 ? '#16a34a' : '#4ade80';
           ctx.fillRect(x, y, 1, 1);
@@ -202,11 +265,23 @@ function createVoxelTexture(tile: Exclude<TileType, 0>): THREE.CanvasTexture {
         const core = x >= 4 && x <= 11 && y >= 4 && y <= 11;
         ctx.fillStyle = core ? '#ffffff' : r > 0.5 ? '#fef08a' : '#fbbf24';
         ctx.fillRect(x, y, 1, 1);
+      } else if (tile === 11) {
+        const isEmerald =
+          (x >= 4 && x <= 6 && y >= 4 && y <= 7) ||
+          (x >= 9 && x <= 12 && y >= 8 && y <= 11) ||
+          (x + y * 3) % 9 === 0;
+        ctx.fillStyle = isEmerald ? '#34d399' : r > 0.55 ? '#334155' : '#1e293b';
+        ctx.fillRect(x, y, 1, 1);
+      } else if (tile === 12) {
+        const isRuby =
+          (x >= 5 && x <= 10 && y >= 5 && y <= 10 && (x + y) % 2 === 0) ||
+          (x * 2 + y * 3) % 7 === 0;
+        ctx.fillStyle = isRuby ? '#fb7185' : r > 0.5 ? '#881337' : '#4c0519';
+        ctx.fillRect(x, y, 1, 1);
       }
     }
   }
 
-  // Crisp subtle voxel border highlight
   ctx.strokeStyle = 'rgba(15, 23, 42, 0.16)';
   ctx.lineWidth = 1;
   ctx.strokeRect(0.5, 0.5, size - 1, size - 1);
@@ -221,56 +296,102 @@ function createVoxelTexture(tile: Exclude<TileType, 0>): THREE.CanvasTexture {
 
 function buildHolik3DMesh(
   holik: HolikDef,
-  options: { isPlayer?: boolean; isCreeper?: boolean } = {}
+  options: {
+    isPlayer?: boolean;
+    isCreeper?: boolean;
+    isBoss?: boolean;
+    heldMode?: 'pickaxe' | 'sword' | 'block';
+    pickaxeTier?: PickaxeTierId;
+    swordTier?: SwordTierId;
+    hasShield?: boolean;
+    hasCrown?: boolean;
+  } = {}
 ): { group: THREE.Group; armGroup?: THREE.Group; bodyMesh: THREE.Mesh } {
   const group = new THREE.Group();
+  const scale = options.isBoss ? 1.82 : 1;
 
   // Contact shadow disc
-  const shadowGeo = new THREE.CircleGeometry(0.42, 16);
+  const shadowGeo = new THREE.CircleGeometry(0.42 * scale, 16);
   shadowGeo.rotateX(-Math.PI / 2);
   const shadowMat = new THREE.MeshBasicMaterial({
-    color: 0x020617,
+    color: options.isBoss ? 0x7f1d1d : 0x020617,
     transparent: true,
-    opacity: 0.34,
+    opacity: options.isBoss ? 0.52 : 0.34,
     depthWrite: false,
   });
   const shadow = new THREE.Mesh(shadowGeo, shadowMat);
   shadow.position.y = 0.02;
   group.add(shadow);
 
+  // Boss glowing menace ring on ground
+  if (options.isBoss) {
+    const bossAura = new THREE.Mesh(
+      new THREE.TorusGeometry(0.82, 0.05, 8, 24),
+      new THREE.MeshBasicMaterial({ color: 0xf43f5e })
+    );
+    bossAura.rotation.x = Math.PI / 2;
+    bossAura.position.y = 0.04;
+    group.add(bossAura);
+  }
+
   // Core rounded Holik body
-  const bodyGeo = new THREE.SphereGeometry(0.38, 18, 14);
+  const bodyGeo = new THREE.SphereGeometry(0.38 * scale, 18, 14);
   const bodyMat = new THREE.MeshStandardMaterial({
     color: new THREE.Color(holik.baseColor || '#f59e0b'),
-    roughness: 0.42,
-    metalness: 0.08,
+    roughness: options.isBoss ? 0.3 : 0.42,
+    metalness: options.isBoss ? 0.28 : 0.08,
   });
   const bodyMesh = new THREE.Mesh(bodyGeo, bodyMat);
-  bodyMesh.position.y = 0.44;
+  bodyMesh.position.y = 0.44 * scale;
   bodyMesh.castShadow = true;
   group.add(bodyMesh);
 
-  // Accent waist band / belly highlight
-  const bandGeo = new THREE.TorusGeometry(0.34, 0.045, 8, 20);
+  // Accent waist band
+  const bandGeo = new THREE.TorusGeometry(0.34 * scale, 0.045 * scale, 8, 20);
   bandGeo.rotateX(Math.PI / 2);
   const bandMat = new THREE.MeshStandardMaterial({
     color: new THREE.Color(holik.accentColor || '#d97706'),
-    roughness: 0.5,
+    roughness: 0.45,
   });
   const band = new THREE.Mesh(bandGeo, bandMat);
-  band.position.y = 0.36;
+  band.position.y = 0.36 * scale;
   group.add(band);
 
-  // Expressive eyes facing -Z (model front matches yaw = 0 -> -Z)
-  if (options.isCreeper) {
-    const darkMat = new THREE.MeshStandardMaterial({ color: 0x020617, roughness: 0.9 });
-    const eyeGeo = new THREE.BoxGeometry(0.09, 0.09, 0.04);
+  // Boss spiked shoulder pauldrons
+  if (options.isBoss) {
+    const spikeMat = new THREE.MeshStandardMaterial({
+      color: 0xfbbf24,
+      metalness: 0.65,
+      roughness: 0.25,
+    });
+    const leftSpike = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.45, 6), spikeMat);
+    leftSpike.position.set(-0.62, 1.05, 0);
+    leftSpike.rotation.z = 0.65;
+    const rightSpike = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.45, 6), spikeMat);
+    rightSpike.position.set(0.62, 1.05, 0);
+    rightSpike.rotation.z = -0.65;
+    group.add(leftSpike, rightSpike);
+  }
+
+  // Expressive eyes facing -Z
+  if (options.isCreeper || options.isBoss) {
+    const eyeColor = options.isBoss ? 0xfacc15 : 0x020617;
+    const darkMat = new THREE.MeshStandardMaterial({
+      color: eyeColor,
+      emissive: options.isBoss ? 0xea580c : 0x000000,
+      emissiveIntensity: options.isBoss ? 0.8 : 0,
+      roughness: 0.5,
+    });
+    const eyeGeo = new THREE.BoxGeometry(0.09 * scale, 0.09 * scale, 0.04 * scale);
     const leftEye = new THREE.Mesh(eyeGeo, darkMat);
-    leftEye.position.set(-0.12, 0.5, -0.35);
+    leftEye.position.set(-0.12 * scale, 0.5 * scale, -0.35 * scale);
     const rightEye = new THREE.Mesh(eyeGeo, darkMat);
-    rightEye.position.set(0.12, 0.5, -0.35);
-    const mouth = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.1, 0.04), darkMat);
-    mouth.position.set(0, 0.34, -0.36);
+    rightEye.position.set(0.12 * scale, 0.5 * scale, -0.35 * scale);
+    const mouth = new THREE.Mesh(
+      new THREE.BoxGeometry(0.18 * scale, 0.1 * scale, 0.04 * scale),
+      new THREE.MeshStandardMaterial({ color: 0x020617, roughness: 0.9 })
+    );
+    mouth.position.set(0, 0.34 * scale, -0.36 * scale);
     group.add(leftEye, rightEye, mouth);
   } else {
     const scleraGeo = new THREE.SphereGeometry(0.085, 10, 10);
@@ -291,29 +412,26 @@ function buildHolik3DMesh(
     group.add(leftEye, rightEye, leftPupil, rightPupil);
   }
 
-  // Distinct Holik Accessory Geometry
+  // Distinct Holik Accessory Geometry + Crafted Power Crown
   const acc = holik.accessory;
-  if (acc === 'crown' || acc === 'angel_halo') {
+  if (acc === 'crown' || acc === 'angel_halo' || options.hasCrown) {
     const ring = new THREE.Mesh(
-      new THREE.TorusGeometry(0.24, 0.045, 8, 18),
+      new THREE.TorusGeometry(0.24 * scale, 0.045 * scale, 8, 18),
       new THREE.MeshStandardMaterial({
         color: 0xfacc15,
-        emissive: acc === 'angel_halo' ? 0xf59e0b : 0x78350f,
-        emissiveIntensity: acc === 'angel_halo' ? 0.65 : 0.2,
+        emissive: options.hasCrown ? 0x10b981 : acc === 'angel_halo' ? 0xf59e0b : 0x78350f,
+        emissiveIntensity: options.hasCrown ? 0.55 : acc === 'angel_halo' ? 0.65 : 0.2,
         roughness: 0.25,
         metalness: 0.7,
       })
     );
     ring.rotation.x = Math.PI / 2;
-    ring.position.y = acc === 'angel_halo' ? 0.96 : 0.82;
+    ring.position.y = (acc === 'angel_halo' ? 0.96 : 0.86) * scale;
     group.add(ring);
   } else if (acc === 'wizard_hat') {
     const cone = new THREE.Mesh(
       new THREE.ConeGeometry(0.26, 0.42, 12),
-      new THREE.MeshStandardMaterial({
-        color: 0x4f46e5,
-        roughness: 0.5,
-      })
+      new THREE.MeshStandardMaterial({ color: 0x4f46e5, roughness: 0.5 })
     );
     cone.position.y = 0.96;
     group.add(cone);
@@ -357,7 +475,6 @@ function buildHolik3DMesh(
     rCup.position.set(0.4, 0.48, 0);
     group.add(lCup, rCup);
   } else if (acc !== 'none') {
-    // Stylish crest gem for other Holik variants
     const gem = new THREE.Mesh(
       new THREE.OctahedronGeometry(0.11, 0),
       new THREE.MeshStandardMaterial({
@@ -373,24 +490,97 @@ function buildHolik3DMesh(
   let armGroup: THREE.Group | undefined;
   if (options.isPlayer) {
     armGroup = new THREE.Group();
-    armGroup.position.set(0.44, 0.42, -0.15);
+    armGroup.position.set(0.45, 0.42, -0.15);
 
-    const handle = new THREE.Mesh(
-      new THREE.BoxGeometry(0.06, 0.42, 0.06),
-      new THREE.MeshStandardMaterial({ color: 0x7c2d12, roughness: 0.7 })
-    );
-    handle.position.set(0, 0.12, -0.1);
-    handle.rotation.x = -0.6;
+    if (options.heldMode === 'sword') {
+      const swordSpec = SWORD_SPECS[options.swordTier ?? 'none'];
+      const hilt = new THREE.Mesh(
+        new THREE.BoxGeometry(0.06, 0.22, 0.06),
+        new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.7 })
+      );
+      hilt.position.set(0, 0.04, -0.05);
+      hilt.rotation.x = -0.35;
 
-    const head = new THREE.Mesh(
-      new THREE.BoxGeometry(0.07, 0.09, 0.34),
-      new THREE.MeshStandardMaterial({ color: 0x38bdf8, metalness: 0.55, roughness: 0.25 })
-    );
-    head.position.set(0, 0.3, -0.22);
-    head.rotation.x = -0.3;
+      const guard = new THREE.Mesh(
+        new THREE.BoxGeometry(0.24, 0.055, 0.07),
+        new THREE.MeshStandardMaterial({ color: 0xfbbf24, metalness: 0.7, roughness: 0.25 })
+      );
+      guard.position.set(0, 0.16, -0.11);
+      guard.rotation.x = -0.35;
 
-    armGroup.add(handle, head);
+      const blade = new THREE.Mesh(
+        new THREE.BoxGeometry(0.075, 0.62, 0.03),
+        new THREE.MeshStandardMaterial({
+          color: new THREE.Color(swordSpec.bladeColor),
+          emissive: new THREE.Color(swordSpec.glowColor),
+          emissiveIntensity: options.swordTier === 'diamond_sword' ? 0.45 : 0.15,
+          metalness: 0.68,
+          roughness: 0.18,
+        })
+      );
+      blade.position.set(0, 0.46, -0.22);
+      blade.rotation.x = -0.35;
+
+      const tip = new THREE.Mesh(
+        new THREE.ConeGeometry(0.05, 0.14, 4),
+        new THREE.MeshStandardMaterial({
+          color: new THREE.Color(swordSpec.bladeColor),
+          metalness: 0.7,
+          roughness: 0.2,
+        })
+      );
+      tip.position.set(0, 0.79, -0.34);
+      tip.rotation.x = -0.35;
+
+      armGroup.add(hilt, guard, blade, tip);
+    } else if (options.heldMode === 'block') {
+      const miniBlock = new THREE.Mesh(
+        new THREE.BoxGeometry(0.22, 0.22, 0.22),
+        new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.55 })
+      );
+      miniBlock.position.set(0, 0.14, -0.18);
+      armGroup.add(miniBlock);
+    } else {
+      const pickSpec = PICKAXE_SPECS[options.pickaxeTier ?? 'wood_pick'];
+      const handle = new THREE.Mesh(
+        new THREE.BoxGeometry(0.06, 0.42, 0.06),
+        new THREE.MeshStandardMaterial({ color: 0x7c2d12, roughness: 0.7 })
+      );
+      handle.position.set(0, 0.12, -0.1);
+      handle.rotation.x = -0.6;
+
+      const head = new THREE.Mesh(
+        new THREE.BoxGeometry(0.07, 0.09, 0.36),
+        new THREE.MeshStandardMaterial({
+          color: new THREE.Color(pickSpec.color),
+          metalness: 0.58,
+          roughness: 0.25,
+        })
+      );
+      head.position.set(0, 0.3, -0.22);
+      head.rotation.x = -0.3;
+
+      armGroup.add(handle, head);
+    }
+
     group.add(armGroup);
+
+    // Crafted Shield on left side
+    if (options.hasShield) {
+      const shield = new THREE.Mesh(
+        new THREE.BoxGeometry(0.08, 0.44, 0.36),
+        new THREE.MeshStandardMaterial({
+          color: 0x38bdf8,
+          emissive: 0x0284c7,
+          emissiveIntensity: 0.25,
+          metalness: 0.6,
+          roughness: 0.25,
+        })
+      );
+      shield.position.set(-0.46, 0.44, -0.12);
+      shield.rotation.y = 0.25;
+      group.add(shield);
+    }
   }
 
   return { group, armGroup, bodyMesh };
@@ -424,13 +614,20 @@ export const MinecraftHolikGame: React.FC<MinecraftHolikGameProps> = ({
   const [selectedSlot, setSelectedSlot] = useState(0);
   const [actionMode, setActionMode] = useState<'auto' | 'mine' | 'build'>('auto');
   const [viewMode, setViewMode] = useState<'third' | 'first'>('third');
+  const [isCraftOpen, setIsCraftOpen] = useState(false);
+
   const [score, setScore] = useState(0);
   const [level, setLevel] = useState(1);
   const [hearts, setHearts] = useState(5);
-  const [stageMined, setStageMined] = useState(0);
-  const [stageTarget, setStageTarget] = useState(8);
+  const [maxHearts, setMaxHearts] = useState(5);
+  const [gearState, setGearState] = useState<GearAndInventoryState>(() =>
+    createStarterGearState(5)
+  );
+  const [quest, setQuest] = useState<StageQuest>(() => createMinecraft3DWorld(1).quest);
+  const [bossHud, setBossHud] = useState<{ name: string; hp: number; maxHp: number } | null>(null);
+
   const [statusMsg, setStatusMsg] = useState<string>(
-    'עולם 3D תלת-ממדי! כרו קוביות או הפילו את קריסטל המגדלור הזהוב (+4) כדי לעבור שלב!'
+    'אספו עצים ואבן! לחצו [C] לשולחן יצירה והילחמו עם [F]'
   );
   const [isGameOver, setIsGameOver] = useState(false);
   const [targetLabel, setTargetLabel] = useState<string>('כוונו לקובייה');
@@ -446,8 +643,9 @@ export const MinecraftHolikGame: React.FC<MinecraftHolikGameProps> = ({
 
   const scoreRef = useRef(0);
   const levelRef = useRef(1);
-  const heartsRef = useRef(5);
-  const stageMinedRef = useRef(0);
+  const gearRef = useRef<GearAndInventoryState>(createStarterGearState(5));
+  const questRef = useRef<StageQuest>(createMinecraft3DWorld(1).quest);
+  const blockDamageMapRef = useRef<Map<string, number>>(new Map());
   const isGameOverRef = useRef(false);
 
   const worldRef = useRef<Minecraft3DWorldData>(createMinecraft3DWorld(1));
@@ -474,7 +672,9 @@ export const MinecraftHolikGame: React.FC<MinecraftHolikGameProps> = ({
   const rebuildMeshFnRef = useRef<(() => void) | null>(null);
   const spawnMobsFnRef = useRef<((stageLvl: number) => void) | null>(null);
   const rebuildPlayerMeshFnRef = useRef<(() => void) | null>(null);
+  const swordSwingFnRef = useRef<(() => void) | null>(null);
   const armSwingRef = useRef(0);
+  const hitstopTimerRef = useRef(0);
 
   useEffect(() => {
     activeHolikRef.current = activeHolik;
@@ -483,6 +683,7 @@ export const MinecraftHolikGame: React.FC<MinecraftHolikGameProps> = ({
 
   useEffect(() => {
     selectedSlotRef.current = selectedSlot;
+    rebuildPlayerMeshFnRef.current?.();
   }, [selectedSlot]);
 
   useEffect(() => {
@@ -505,11 +706,63 @@ export const MinecraftHolikGame: React.FC<MinecraftHolikGameProps> = ({
     onRunFinishedRef.current = onRunFinished;
   }, [onRunFinished]);
 
-  const resetWorld = useCallback((keepScore = false) => {
+  const advanceNextStage = useCallback(
+    (reasonTitle: string) => {
+      const clearedLevel = levelRef.current;
+      const nextLvl = clearedLevel + 1;
+      levelRef.current = nextLvl;
+      setLevel(nextLvl);
+
+      scoreRef.current += 140 + clearedLevel * 30;
+      setScore(scoreRef.current);
+
+      const nextHearts = Math.min(gearRef.current.maxHearts, gearRef.current.hearts + 1);
+      gearRef.current = { ...gearRef.current, hearts: nextHearts };
+      setGearState(gearRef.current);
+      setHearts(nextHearts);
+      setMaxHearts(gearRef.current.maxHearts);
+
+      onEarnStageKlonksRef.current(clearedLevel);
+      onScoreChangeRef.current?.(scoreRef.current, nextLvl);
+      playTone(960, 0.22, 'triangle', 0.08);
+
+      const w = createMinecraft3DWorld(nextLvl);
+      worldRef.current = w;
+      questRef.current = w.quest;
+      setQuest(w.quest);
+      blockDamageMapRef.current.clear();
+
+      playerRef.current = {
+        x: w.spawn.x + 0.5,
+        y: w.spawn.y + 0.02,
+        z: w.spawn.z + 0.5,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        yaw: -Math.PI / 2,
+        pitch: -0.22,
+        onGround: false,
+      };
+
+      setStatusMsg(
+        `🎉 ${reasonTitle}! שלב ${nextLvl} נפתח: ${w.quest.title}`
+      );
+      rebuildMeshFnRef.current?.();
+      spawnMobsFnRef.current?.(nextLvl);
+      rebuildPlayerMeshFnRef.current?.();
+    },
+    []
+  );
+
+  const resetWorld = useCallback((keepProgress = false) => {
     const buffs = aggregateGameBuffs(activeHolikRef.current, 'minecraft');
-    const nextLevel = keepScore ? levelRef.current : 1;
+    const nextLevel = keepProgress ? levelRef.current : 1;
     const w = createMinecraft3DWorld(nextLevel);
     worldRef.current = w;
+    questRef.current = w.quest;
+    setQuest(w.quest);
+    blockDamageMapRef.current.clear();
+
     playerRef.current = {
       x: w.spawn.x + 0.5,
       y: w.spawn.y + 0.02,
@@ -522,30 +775,77 @@ export const MinecraftHolikGame: React.FC<MinecraftHolikGameProps> = ({
       onGround: false,
     };
 
-    if (!keepScore) {
+    if (!keepProgress) {
+      const baseHearts = 5 + buffs.extraLives;
       scoreRef.current = 0;
       levelRef.current = 1;
-      heartsRef.current = 5 + buffs.extraLives;
+      gearRef.current = createStarterGearState(baseHearts);
       setScore(0);
       setLevel(1);
-      setHearts(heartsRef.current);
+      setGearState(gearRef.current);
+      setHearts(baseHearts);
+      setMaxHearts(baseHearts);
       setIsGameOver(false);
+      setIsCraftOpen(false);
       isGameOverRef.current = false;
     }
 
-    stageMinedRef.current = 0;
-    setStageMined(0);
-    setStageTarget(w.stageTarget);
     setStatusMsg(
-      keepScore
-        ? `שלב ${nextLevel} נפתח! זהרו מההר — קריסטל המגדלור מחכה!`
-        : 'עולם 3D תלת-ממדי חדש נוצר! כרו קוביות או את קריסטל המגדלור הזהוב!'
+      keepProgress
+        ? `שלב ${nextLevel}: ${w.quest.title}`
+        : `התחלה חדשה! ${w.quest.title} — לחצו [C] לשולחן יצירה`
     );
 
     rebuildMeshFnRef.current?.();
     spawnMobsFnRef.current?.(nextLevel);
+    rebuildPlayerMeshFnRef.current?.();
     playTone(540, 0.1, 'triangle', 0.06);
   }, []);
+
+  const handleCraft = useCallback(
+    (recipeId: CraftRecipeId) => {
+      if (isGameOverRef.current) return;
+      const result = craftRecipe(gearRef.current, recipeId);
+      if (!result.ok || !result.recipe) {
+        setStatusMsg(result.reason ?? 'חסרים משאבים ליצירה!');
+        playTone(180, 0.08, 'sawtooth', 0.04);
+        return;
+      }
+
+      gearRef.current = result.state;
+      setGearState(result.state);
+      setHearts(result.state.hearts);
+      setMaxHearts(result.state.maxHearts);
+
+      scoreRef.current += 40 + (recipeId === 'klonk_relic' ? 300 : 0);
+      setScore(scoreRef.current);
+      onScoreChangeRef.current?.(scoreRef.current, levelRef.current);
+
+      if (result.recipe.category === 'weapon') {
+        setSelectedSlot(1); // Auto-equip sword!
+      }
+      rebuildPlayerMeshFnRef.current?.();
+      playTone(820, 0.15, 'triangle', 0.07);
+      setStatusMsg(`⚒️ הכנתם ${result.recipe.name}!`);
+
+      // Check Craft Quest progress
+      const q = questRef.current;
+      if (
+        q.kind === 'craft_item' &&
+        q.targetRecipeIds &&
+        q.targetRecipeIds.includes(recipeId)
+      ) {
+        const nextProgress = Math.min(q.requiredCount, q.progress + 1);
+        questRef.current = { ...q, progress: nextProgress };
+        setQuest(questRef.current);
+        if (nextProgress >= q.requiredCount) {
+          setIsCraftOpen(false);
+          advanceNextStage(`הושלמה משימת היצירה: ${q.title}`);
+        }
+      }
+    },
+    [advanceNextStage]
+  );
 
   // Main Three.js WebGL 3D Engine Setup
   useEffect(() => {
@@ -574,6 +874,36 @@ export const MinecraftHolikGame: React.FC<MinecraftHolikGameProps> = ({
         ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '')
         : String(gl.getParameter(gl.RENDERER) || '');
       isSoftwareGl = /SwiftShader|llvmpipe|Software|Mesa/i.test(unmasked);
+    }
+
+    const gl2 =
+      isSoftwareGl && typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext
+        ? gl
+        : null;
+
+    function afterDraw(cb: FrameRequestCallback) {
+      if (disposed) return;
+      if (!isSoftwareGl) {
+        animId = requestAnimationFrame(cb);
+        return;
+      }
+      const sync = gl2?.fenceSync(gl2.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      gl2?.flush();
+      const t0 = performance.now();
+      const wait = () => {
+        if (disposed) return;
+        const done =
+          !sync ||
+          gl2!.clientWaitSync(sync, 0, 0) !== gl2!.TIMEOUT_EXPIRED ||
+          performance.now() - t0 > 80;
+        if (!done) {
+          setTimeout(wait, 4);
+          return;
+        }
+        if (sync) gl2!.deleteSync(sync);
+        animId = requestAnimationFrame(cb);
+      };
+      setTimeout(wait, 0);
     }
 
     renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
@@ -617,7 +947,6 @@ export const MinecraftHolikGame: React.FC<MinecraftHolikGameProps> = ({
     const camera = new THREE.PerspectiveCamera(62, initialW / initialH, 0.1, 120);
     camera.rotation.order = 'YXZ';
 
-    // Three-point outdoor sunlit lighting
     const hemiLight = new THREE.HemisphereLight(0xe0f2fe, 0x3f6212, 0.95);
     scene.add(hemiLight);
 
@@ -637,7 +966,6 @@ export const MinecraftHolikGame: React.FC<MinecraftHolikGameProps> = ({
     scene.add(sunLight);
     scene.add(new THREE.AmbientLight(0xffffff, 0.22));
 
-    // Anchored seabed & ocean water plane so terrain never floats in void
     const seaGeo = new THREE.PlaneGeometry(140, 140);
     seaGeo.rotateX(-Math.PI / 2);
     const seaMat = new THREE.MeshStandardMaterial({
@@ -658,7 +986,6 @@ export const MinecraftHolikGame: React.FC<MinecraftHolikGameProps> = ({
     seabedMesh.position.set(MC3D_SX / 2, 0.05, MC3D_SZ / 2);
     scene.add(seabedMesh);
 
-    // Drifting low-poly clouds
     const cloudGroup = new THREE.Group();
     const cloudMat = new THREE.MeshBasicMaterial({
       color: 0xffffff,
@@ -676,7 +1003,7 @@ export const MinecraftHolikGame: React.FC<MinecraftHolikGameProps> = ({
     }
     scene.add(cloudGroup);
 
-    // Voxel Textures & Materials (1..10) with multi-face support for Grass & Oak Wood
+    // Voxel Textures & Materials (1..12)
     const blockGeo = new THREE.BoxGeometry(1, 1, 1);
     const tileMaterials = new Map<
       Exclude<TileType, 0>,
@@ -704,21 +1031,20 @@ export const MinecraftHolikGame: React.FC<MinecraftHolikGameProps> = ({
     });
     allDisposableMats.push(grassTopMat, dirtBottomMat, woodRingMat);
 
-    const tileTypes: Exclude<TileType, 0>[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+    const tileTypes: Exclude<TileType, 0>[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
     for (const t of tileTypes) {
       const tex = createVoxelTexture(t);
       const meta = TILE_INFO[t];
       const sideMat = new THREE.MeshStandardMaterial({
         map: tex,
-        roughness: t === 7 || t === 10 ? 0.25 : 0.78,
-        metalness: t === 7 || t === 10 ? 0.28 : 0.04,
+        roughness: t === 7 || t === 10 || t === 11 || t === 12 ? 0.25 : 0.78,
+        metalness: t === 7 || t === 10 || t === 11 || t === 12 ? 0.3 : 0.04,
         emissive: meta.emissive ? new THREE.Color(meta.emissive) : new THREE.Color(0x000000),
-        emissiveIntensity: t === 10 ? 0.55 : meta.emissive ? 0.22 : 0,
+        emissiveIntensity: t === 10 ? 0.55 : meta.emissive ? 0.28 : 0,
       });
       allDisposableMats.push(sideMat);
 
       if (t === 1) {
-        // BoxGeometry faces order: [+X, -X, +Y (top), -Y (bottom), +Z, -Z]
         tileMaterials.set(t, [sideMat, sideMat, grassTopMat, dirtBottomMat, sideMat, sideMat]);
       } else if (t === 4) {
         tileMaterials.set(t, [sideMat, sideMat, woodRingMat, woodRingMat, sideMat, sideMat]);
@@ -727,7 +1053,7 @@ export const MinecraftHolikGame: React.FC<MinecraftHolikGameProps> = ({
       }
     }
 
-    // Golden Sky Beacon Beam + Spinning Ring over the Beacon Crystal
+    // Golden Sky Beacon Beam
     const beaconBeamGroup = new THREE.Group();
     const beamMesh = new THREE.Mesh(
       new THREE.CylinderGeometry(0.18, 0.3, 22, 12, 1, true),
@@ -749,15 +1075,53 @@ export const MinecraftHolikGame: React.FC<MinecraftHolikGameProps> = ({
     beaconBeamGroup.add(beamMesh, beaconRing);
     scene.add(beaconBeamGroup);
 
-    // Target Highlight Wireframe Box
+    // Target Highlight Wireframe Box + Partial Mining Crack Cube
     const highlightEdges = new THREE.EdgesGeometry(new THREE.BoxGeometry(1.03, 1.03, 1.03));
     const highlightMat = new THREE.LineBasicMaterial({ color: 0xfef08a });
     const highlightBox = new THREE.LineSegments(highlightEdges, highlightMat);
     highlightBox.visible = false;
     scene.add(highlightBox);
 
+    const crackMat = new THREE.MeshBasicMaterial({
+      color: 0xfbbf24,
+      transparent: true,
+      opacity: 0.32,
+      depthWrite: false,
+    });
+    const crackBox = new THREE.Mesh(new THREE.BoxGeometry(1.02, 1.02, 1.02), crackMat);
+    crackBox.visible = false;
+    scene.add(crackBox);
+
+    // Golden Sword Slash Crescent Arc VFX
+    const slashGeo = new THREE.TorusGeometry(1.45, 0.09, 6, 18, Math.PI * 0.85);
+    const slashMat = new THREE.MeshBasicMaterial({
+      color: 0xfde047,
+      transparent: true,
+      opacity: 0.9,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const slashArc = new THREE.Mesh(slashGeo, slashMat);
+    slashArc.rotation.x = Math.PI / 2;
+    slashArc.visible = false;
+    scene.add(slashArc);
+    let slashVfxTimer = 0;
+
     // Player Holik 3D Composite Group
-    let playerBuilt = buildHolik3DMesh(activeHolikRef.current, { isPlayer: true });
+    const getCurrentHeldMode = (): 'pickaxe' | 'sword' | 'block' => {
+      const slot = HOTBAR_ITEMS[selectedSlotRef.current];
+      if (!slot) return 'pickaxe';
+      return slot.kind;
+    };
+
+    let playerBuilt = buildHolik3DMesh(activeHolikRef.current, {
+      isPlayer: true,
+      heldMode: getCurrentHeldMode(),
+      pickaxeTier: gearRef.current.pickaxeTier,
+      swordTier: gearRef.current.swordTier,
+      hasShield: gearRef.current.hasShield,
+      hasCrown: gearRef.current.hasCrown,
+    });
     let playerMesh = playerBuilt.group;
     scene.add(playerMesh);
 
@@ -766,7 +1130,14 @@ export const MinecraftHolikGame: React.FC<MinecraftHolikGameProps> = ({
       const prevRotY = playerMesh.rotation.y;
       scene.remove(playerMesh);
       disposeObject3D(playerMesh);
-      playerBuilt = buildHolik3DMesh(activeHolikRef.current, { isPlayer: true });
+      playerBuilt = buildHolik3DMesh(activeHolikRef.current, {
+        isPlayer: true,
+        heldMode: getCurrentHeldMode(),
+        pickaxeTier: gearRef.current.pickaxeTier,
+        swordTier: gearRef.current.swordTier,
+        hasShield: gearRef.current.hasShield,
+        hasCrown: gearRef.current.hasCrown,
+      });
       playerMesh = playerBuilt.group;
       playerMesh.position.copy(prevPos);
       playerMesh.rotation.y = prevRotY;
@@ -774,7 +1145,7 @@ export const MinecraftHolikGame: React.FC<MinecraftHolikGameProps> = ({
     };
     rebuildPlayerMeshFnRef.current = rebuildPlayerVisual;
 
-    // Pooled Break Particle Cubes (InstancedMesh with 36 slots)
+    // Pooled Break Debris Particles
     const POOL_COUNT = 36;
     const particleGeo = new THREE.BoxGeometry(0.16, 0.16, 0.16);
     const particleMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5 });
@@ -815,7 +1186,6 @@ export const MinecraftHolikGame: React.FC<MinecraftHolikGameProps> = ({
       }
     };
 
-    // Rebuild exposed voxel instances cleanly whenever world changes
     const rebuildWorldMeshes = () => {
       for (const im of instancedByTile.values()) {
         worldGroup.remove(im);
@@ -860,10 +1230,22 @@ export const MinecraftHolikGame: React.FC<MinecraftHolikGameProps> = ({
     };
     rebuildMeshFnRef.current = rebuildWorldMeshes;
 
-    // 3D Villager & Creeper Holik Mobs
+    // 3D Mobs (Villager, Creeper, Ranger, and Stage Boss) + Enemy Orbs
     const mobsGroup = new THREE.Group();
     scene.add(mobsGroup);
     let mobs: Mob3D[] = [];
+    const orbs: EnemyOrb[] = [];
+    const orbGeo = new THREE.SphereGeometry(0.18, 8, 8);
+    const orbMat = new THREE.MeshBasicMaterial({ color: 0xc084fc });
+
+    const syncBossHud = () => {
+      const aliveBoss = mobs.find((m) => m.kind === 'boss' && m.koTimer <= 0 && m.hp > 0);
+      if (aliveBoss) {
+        setBossHud({ name: aliveBoss.name, hp: aliveBoss.hp, maxHp: aliveBoss.maxHp });
+      } else {
+        setBossHud(null);
+      }
+    };
 
     const spawnMobs = (stageLvl: number) => {
       for (const m of mobs) {
@@ -871,45 +1253,218 @@ export const MinecraftHolikGame: React.FC<MinecraftHolikGameProps> = ({
         disposeObject3D(m.mesh);
       }
       mobs = [];
+      for (const o of orbs) {
+        scene.remove(o.mesh);
+      }
+      orbs.length = 0;
 
-      const count = Math.min(6, 4 + Math.floor(stageLvl / 2));
       const blocks = worldRef.current.blocks;
-      for (let i = 0; i < count; i++) {
-        const kind: Mob3D['kind'] = i % 2 === 0 ? 'villager' : 'creeper';
+      const currentQuest = worldRef.current.quest;
+      const rosterCount = Math.min(6, 4 + Math.floor(stageLvl / 2));
+
+      for (let i = 0; i < rosterCount; i++) {
+        const kind: MobKind =
+          i === 0 ? 'villager' : i % 2 === 1 ? 'creeper' : 'ranger';
         const sx = 6 + ((i * 4) % (MC3D_SX - 9));
         const sz = i % 2 === 0 ? 7 + (i % 4) * 3 : 16 - (i % 4) * 2;
         const sy = findSurfaceY(blocks, sx, sz) + 1;
-        const built = buildHolik3DMesh(kind === 'villager' ? VILLAGER_HOLIK : CREEPER_HOLIK, {
-          isCreeper: kind === 'creeper',
-        });
+
+        const holikDef =
+          kind === 'villager'
+            ? VILLAGER_HOLIK
+            : kind === 'ranger'
+              ? RANGER_HOLIK
+              : CREEPER_HOLIK;
+        const built = buildHolik3DMesh(holikDef, { isCreeper: kind === 'creeper' });
         built.group.position.set(sx + 0.5, sy, sz + 0.5);
         mobsGroup.add(built.group);
+
+        const maxHp =
+          kind === 'villager'
+            ? 4
+            : kind === 'ranger'
+              ? 4 + Math.floor(stageLvl / 2)
+              : 5 + Math.floor(stageLvl / 2);
+
         mobs.push({
           id: i + 1,
           kind,
+          name: holikDef.name,
           x: sx + 0.5,
           y: sy,
           z: sz + 0.5,
           vx: 0,
           vz: 0,
           dirAngle: (i * 1.4) % (Math.PI * 2),
-          hp: kind === 'creeper' ? 2 : 3,
+          hp: maxHp,
+          maxHp,
           flashTimer: 0,
+          attackCooldown: 1.5 + i * 0.4,
+          telegraphTimer: 0,
+          koTimer: 0,
           mesh: built.group,
         });
       }
+
+      // Spawn Stage Boss (always present near the Shrine / closer on boss stages)
+      const bs = worldRef.current.bossSpawn;
+      const bossName = currentQuest.bossName || 'מלך הקריפרים';
+      const bossMaxHp = currentQuest.bossMaxHp || 16 + stageLvl * 3;
+      const bossDef: HolikDef = { ...BOSS_HOLIK, name: bossName };
+      const builtBoss = buildHolik3DMesh(bossDef, { isBoss: true });
+      const bx = currentQuest.kind === 'defeat_boss' ? Math.max(9, bs.x - 4) : bs.x;
+      const bz = bs.z;
+      const by = findSurfaceY(blocks, bx, bz) + 1;
+      builtBoss.group.position.set(bx + 0.5, by, bz + 0.5);
+      mobsGroup.add(builtBoss.group);
+
+      mobs.push({
+        id: 999,
+        kind: 'boss',
+        name: bossName,
+        x: bx + 0.5,
+        y: by,
+        z: bz + 0.5,
+        vx: 0,
+        vz: 0,
+        dirAngle: Math.PI / 2,
+        hp: bossMaxHp,
+        maxHp: bossMaxHp,
+        flashTimer: 0,
+        attackCooldown: 2.2,
+        telegraphTimer: 0,
+        koTimer: 0,
+        mesh: builtBoss.group,
+      });
+
+      syncBossHud();
     };
     spawnMobsFnRef.current = spawnMobs;
 
     // Build initial world + mobs
     const initialBuffs = aggregateGameBuffs(activeHolikRef.current, 'minecraft');
-    heartsRef.current = 5 + initialBuffs.extraLives;
-    setHearts(heartsRef.current);
-    setStageTarget(worldRef.current.stageTarget);
+    const starterHearts = 5 + initialBuffs.extraLives;
+    gearRef.current = createStarterGearState(starterHearts);
+    setGearState(gearRef.current);
+    setHearts(starterHearts);
+    setMaxHearts(starterHearts);
+    setQuest(worldRef.current.quest);
     rebuildWorldMeshes();
     spawnMobs(levelRef.current);
 
-    // Raycast helper using current Three.js camera
+    if (!isSoftwareGl) {
+      renderer.compile(scene, camera);
+    }
+
+    const damageMob = (mob: Mob3D, dmg: number, kx: number, kz: number) => {
+      if (mob.koTimer > 0) return;
+      mob.hp -= dmg;
+      mob.flashTimer = 0.24;
+      mob.vx = kx * 5.2;
+      mob.vz = kz * 5.2;
+      spawnBreakBurst(
+        mob.x - 0.5,
+        mob.y + 0.3,
+        mob.z - 0.5,
+        mob.kind === 'boss' ? '#fbbf24' : mob.kind === 'ranger' ? '#c084fc' : '#4ade80',
+        mob.kind === 'boss' ? 18 : 10
+      );
+
+      if (mob.hp <= 0) {
+        mob.hp = 0;
+        mob.koTimer = 0.32;
+        const pts = mob.kind === 'boss' ? 240 : 55;
+        scoreRef.current += pts;
+        setScore(scoreRef.current);
+        onScoreChangeRef.current?.(scoreRef.current, levelRef.current);
+
+        // Enemy resource drops!
+        const inv = { ...gearRef.current.inventory };
+        if (mob.kind !== 'villager') {
+          inv.core = (inv.core ?? 0) + 1;
+        }
+        if (mob.kind === 'boss') {
+          inv.diamond = (inv.diamond ?? 0) + 2;
+          inv.glow = (inv.glow ?? 0) + 2;
+          inv.core = (inv.core ?? 0) + 1;
+        }
+        gearRef.current = { ...gearRef.current, inventory: inv };
+        setGearState(gearRef.current);
+
+        playTone(mob.kind === 'boss' ? 920 : 720, 0.16, 'triangle', 0.07);
+        setStatusMsg(
+          mob.kind === 'boss'
+            ? `👑 הבסת את הבוס ${mob.name}! (+240 נק׳, +2 יהלום, +2 ליבת מפלצת)`
+            : `⚔️ הבסת ${mob.name}! (+${pts} נק׳, +1 ליבת מפלצת)`
+        );
+
+        const q = questRef.current;
+        if (mob.kind === 'boss' && q.kind === 'defeat_boss') {
+          const nextProg = Math.min(q.requiredCount, q.progress + 1);
+          questRef.current = { ...q, progress: nextProg };
+          setQuest(questRef.current);
+          if (nextProg >= q.requiredCount) {
+            setTimeout(() => {
+              if (!disposed && !isGameOverRef.current) {
+                advanceNextStage(`נוצח הבוס ${mob.name}`);
+              }
+            }, 350);
+          }
+        }
+      } else {
+        playTone(mob.kind === 'boss' ? 320 : 480, 0.07, 'square', 0.05);
+        setStatusMsg(`⚔️ פגעת ב${mob.name}: -${dmg} ❤️ (נותרו ${mob.hp}/${mob.maxHp})`);
+      }
+      syncBossHud();
+    };
+
+    const performSwordSwing = () => {
+      if (isGameOverRef.current) return;
+      armSwingRef.current = 1;
+      slashVfxTimer = 0.2;
+      const p = playerRef.current;
+      const spec = SWORD_SPECS[gearRef.current.swordTier];
+      const dmg = spec.damage + (gearRef.current.hasCrown ? 2 : 0);
+
+      slashArc.visible = true;
+      slashArc.position.set(
+        p.x - Math.sin(p.yaw) * 1.15,
+        p.y + 0.62,
+        p.z - Math.cos(p.yaw) * 1.15
+      );
+      slashArc.rotation.y = p.yaw;
+      slashMat.color.set(spec.bladeColor);
+      slashMat.opacity = 0.92;
+
+      let hitAny = false;
+      for (const mob of mobs) {
+        if (mob.kind === 'villager' || mob.koTimer > 0) continue;
+        const res = evaluateSwordSwing(
+          p.x,
+          p.y,
+          p.z,
+          p.yaw,
+          mob.x,
+          mob.y,
+          mob.z,
+          spec.reach + (mob.kind === 'boss' ? 0.6 : 0),
+          dmg,
+          spec.knockback
+        );
+        if (res.hit) {
+          damageMob(mob, res.damage, res.knockbackX, res.knockbackZ);
+          hitAny = true;
+        }
+      }
+
+      if (hitAny) {
+        hitstopTimerRef.current = 0.04;
+      } else {
+        playTone(260, 0.06, 'triangle', 0.03);
+      }
+    };
+    swordSwingFnRef.current = performSwordSwing;
+
     const threeRaycaster = new THREE.Raycaster();
     const getRayHitFromNdc = (ndcX: number, ndcY: number) => {
       threeRaycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), camera);
@@ -927,39 +1482,34 @@ export const MinecraftHolikGame: React.FC<MinecraftHolikGameProps> = ({
 
     const performVoxelAction = (ndcX: number, ndcY: number, forceRightPlace = false) => {
       if (isGameOverRef.current) return;
+      const activeSlot = HOTBAR_ITEMS[selectedSlotRef.current];
+
+      // Sword Slot equipped -> melee slash!
+      if (!forceRightPlace && activeSlot?.kind === 'sword' && actionModeRef.current !== 'build') {
+        performSwordSwing();
+        return;
+      }
+
       armSwingRef.current = 1;
 
-      // Also check if clicking near a hostile mob in view!
+      // Also check clicking directly on a hostile mob
       if (!forceRightPlace && actionModeRef.current !== 'build') {
         threeRaycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), camera);
         const ray = threeRaycaster.ray;
-        for (let mi = mobs.length - 1; mi >= 0; mi--) {
-          const mob = mobs[mi];
-          const mobCenter = new THREE.Vector3(mob.x, mob.y + 0.45, mob.z);
+        for (const mob of mobs) {
+          if (mob.kind === 'villager' || mob.koTimer > 0) continue;
+          const mobCenter = new THREE.Vector3(mob.x, mob.y + (mob.kind === 'boss' ? 0.85 : 0.45), mob.z);
           const distToPlayer = mobCenter.distanceTo(
             new THREE.Vector3(playerRef.current.x, playerRef.current.y + 0.8, playerRef.current.z)
           );
-          if (distToPlayer < 4.5 && ray.distanceSqToPoint(mobCenter) < 0.65) {
-            mob.hp -= 1;
-            mob.flashTimer = 0.25;
-            const pushDirX = mob.x - playerRef.current.x;
-            const pushDirZ = mob.z - playerRef.current.z;
-            const pLen = Math.hypot(pushDirX, pushDirZ) || 1;
-            mob.x += (pushDirX / pLen) * 0.9;
-            mob.z += (pushDirZ / pLen) * 0.9;
-            spawnBreakBurst(mob.x - 0.5, mob.y, mob.z - 0.5, '#4ade80', 10);
-            if (mob.hp <= 0) {
-              mobsGroup.remove(mob.mesh);
-              disposeObject3D(mob.mesh);
-              mobs.splice(mi, 1);
-              scoreRef.current += 45;
-              setScore(scoreRef.current);
-              onScoreChangeRef.current?.(scoreRef.current, levelRef.current);
-              setStatusMsg('הבסת חוליק עוין! (+45 נק׳)');
-              playTone(700, 0.12, 'triangle', 0.06);
-            } else {
-              playTone(460, 0.06, 'square', 0.04);
-            }
+          const hitRadiusSq = mob.kind === 'boss' ? 1.4 : 0.72;
+          if (distToPlayer < 4.6 && ray.distanceSqToPoint(mobCenter) < hitRadiusSq) {
+            const spec = SWORD_SPECS[gearRef.current.swordTier];
+            const dmg = spec.damage + (gearRef.current.hasCrown ? 2 : 0);
+            const dx = mob.x - playerRef.current.x;
+            const dz = mob.z - playerRef.current.z;
+            const len = Math.hypot(dx, dz) || 1;
+            damageMob(mob, dmg, (dx / len) * spec.knockback, (dz / len) * spec.knockback);
             return;
           }
         }
@@ -968,7 +1518,7 @@ export const MinecraftHolikGame: React.FC<MinecraftHolikGameProps> = ({
       const hit = getRayHitFromNdc(ndcX, ndcY);
       if (!hit) return;
 
-      const slotTile = HOTBAR_ITEMS[selectedSlotRef.current]?.tile ?? 0;
+      const slotTile = activeSlot?.tile ?? 0;
       const shouldBuild =
         actionModeRef.current === 'build'
           ? true
@@ -978,16 +1528,38 @@ export const MinecraftHolikGame: React.FC<MinecraftHolikGameProps> = ({
               ? slotTile !== 0
               : slotTile !== 0;
 
-      if (!shouldBuild || forceRightPlace && slotTile === 0) {
+      if (!shouldBuild || (forceRightPlace && slotTile === 0)) {
         if (hit.tile === 9) {
           setStatusMsg('סלע אם (Bedrock) בלתי שביר!');
           playTone(140, 0.08, 'sawtooth', 0.04);
           return;
         }
+
+        const meta = TILE_INFO[hit.tile];
+        const pickPower = PICKAXE_SPECS[gearRef.current.pickaxeTier].power;
+        const blockKey = `${hit.block.x},${hit.block.y},${hit.block.z}`;
+        const accumulatedDmg = (blockDamageMapRef.current.get(blockKey) ?? 0) + pickPower;
+
+        if (accumulatedDmg < meta.hardness) {
+          blockDamageMapRef.current.set(blockKey, accumulatedDmg);
+          spawnBreakBurst(hit.block.x, hit.block.y, hit.block.z, meta.topColor || meta.color, 5);
+          setStatusMsg(
+            `⛏️ חוצבים ${meta.name}: ${accumulatedDmg}/${meta.hardness} (מכוש חזק יותר מהיר פי כמה!)`
+          );
+          playTone(300, 0.04, 'square', 0.03);
+          return;
+        }
+
+        blockDamageMapRef.current.delete(blockKey);
         setBlock(worldRef.current.blocks, hit.block.x, hit.block.y, hit.block.z, 0);
         rebuildWorldMeshes();
-        const meta = TILE_INFO[hit.tile];
-        spawnBreakBurst(hit.block.x, hit.block.y, hit.block.z, meta.topColor || meta.color, hit.tile === 10 ? 28 : 14);
+        spawnBreakBurst(
+          hit.block.x,
+          hit.block.y,
+          hit.block.z,
+          meta.topColor || meta.color,
+          hit.tile === 10 || hit.tile === 11 || hit.tile === 12 ? 22 : 12
+        );
 
         const buffs = aggregateGameBuffs(activeHolikRef.current, 'minecraft');
         const gained = Math.round(meta.points * buffs.scoreMult);
@@ -995,34 +1567,48 @@ export const MinecraftHolikGame: React.FC<MinecraftHolikGameProps> = ({
         setScore(scoreRef.current);
         onScoreChangeRef.current?.(scoreRef.current, levelRef.current);
 
-        const progressDelta = hit.tile === 10 ? BEACON_CRYSTAL_PROGRESS : 1;
-        stageMinedRef.current += progressDelta;
-        setStageMined(stageMinedRef.current);
+        // Award Mining Resources to Inventory!
+        const drops = getBlockResourceDrops(hit.tile);
+        const dropEntries = Object.entries(drops) as [ResourceId, number][];
+        if (dropEntries.length > 0) {
+          const nextInv = { ...gearRef.current.inventory };
+          for (const [resId, qty] of dropEntries) {
+            nextInv[resId] = (nextInv[resId] ?? 0) + qty;
+          }
+          gearRef.current = { ...gearRef.current, inventory: nextInv };
+          setGearState(gearRef.current);
+        }
+
+        const dropSummary = dropEntries
+          .map(([resId, qty]) => `+${qty} ${RESOURCE_META[resId].name}`)
+          .join(', ');
 
         if (hit.tile === 10) {
-          setStatusMsg(`🌟 פוצצתם את קריסטל המגדלור הזהוב! +${gained} נק׳ (+${BEACON_CRYSTAL_PROGRESS} להתקדמות)`);
+          setStatusMsg(`🌟 אספתם את קריסטל המגדלור! +${gained} נק׳ (${dropSummary})`);
           playTone(880, 0.16, 'triangle', 0.08);
+        } else if (dropSummary) {
+          setStatusMsg(`⛏️ נכרה ${meta.name}! ${dropSummary} (+${gained} נק׳)`);
+          playTone(hit.tile === 11 || hit.tile === 12 ? 820 : 520, 0.08, 'triangle', 0.05);
         } else {
-          setStatusMsg(`נכרה ${meta.name}! (+${gained} נק׳)`);
-          playTone(hit.tile === 7 ? 780 : 440, 0.07, 'triangle', 0.05);
+          setStatusMsg(`נכרה ${meta.name} (+${gained} נק׳)`);
+          playTone(400, 0.06, 'triangle', 0.04);
         }
 
-        if (stageMinedRef.current >= worldRef.current.stageTarget) {
-          const clearedLevel = levelRef.current;
-          const nextLvl = clearedLevel + 1;
-          levelRef.current = nextLvl;
-          setLevel(nextLvl);
-          scoreRef.current += 100;
-          setScore(scoreRef.current);
-          heartsRef.current = Math.min(8, heartsRef.current + 1);
-          setHearts(heartsRef.current);
-          onEarnStageKlonksRef.current(clearedLevel);
-          onScoreChangeRef.current?.(scoreRef.current, nextLvl);
-          playTone(960, 0.2, 'triangle', 0.08);
-          resetWorld(true);
+        // Check Rare Resource Quest Progress
+        const q = questRef.current;
+        if (q.kind === 'find_rare' && q.targetResourceId) {
+          const collectedTarget = drops[q.targetResourceId] ?? 0;
+          if (collectedTarget > 0) {
+            const nextProg = Math.min(q.requiredCount, q.progress + collectedTarget);
+            questRef.current = { ...q, progress: nextProg };
+            setQuest(questRef.current);
+            if (nextProg >= q.requiredCount) {
+              advanceNextStage(`נמצאו ${q.requiredCount} יחידות ${q.targetLabel}`);
+            }
+          }
         }
       } else {
-        const placeTile: TileType = slotTile === 0 ? 2 : slotTile;
+        const placeTile: TileType = slotTile === 0 ? 3 : slotTile;
         const pp = hit.placePos;
         if (!inWorldBounds(pp.x, pp.y, pp.z)) return;
         if (getBlock(worldRef.current.blocks, pp.x, pp.y, pp.z) !== 0) return;
@@ -1109,7 +1695,6 @@ export const MinecraftHolikGame: React.FC<MinecraftHolikGameProps> = ({
     window.addEventListener('pointerup', onPointerUp);
     canvas.addEventListener('contextmenu', onContextMenu);
 
-    // ResizeObserver keeps WebGL crisp
     const handleResize = () => {
       const w = Math.max(300, container.clientWidth);
       const h = Math.max(300, container.clientHeight);
@@ -1120,22 +1705,56 @@ export const MinecraftHolikGame: React.FC<MinecraftHolikGameProps> = ({
     const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(handleResize) : null;
     ro?.observe(container);
 
-    // Animation Loop (afterDraw pacing under software WebGL!)
     let animId = 0;
     let disposed = false;
     let lastTime = performance.now();
     let damageCooldown = 0;
     let elapsed = 0;
     let hoverCheckAccum = 0;
-
     const pDummy = new THREE.Object3D();
+
+    const applyPlayerHit = (dmg: number, msg: string) => {
+      if (damageCooldown > 0 || isGameOverRef.current) return;
+      damageCooldown = 1.05;
+      const nextHearts = Math.max(0, gearRef.current.hearts - dmg);
+      gearRef.current = { ...gearRef.current, hearts: nextHearts };
+      setGearState(gearRef.current);
+      setHearts(nextHearts);
+      playerRef.current.vy = 4.8;
+      setStatusMsg(msg);
+      playTone(170, 0.16, 'sawtooth', 0.07);
+      if (nextHearts <= 0) {
+        isGameOverRef.current = true;
+        setIsGameOver(true);
+        onRunFinishedRef.current?.(scoreRef.current, levelRef.current);
+      }
+    };
 
     const tick = (now: number) => {
       if (disposed) return;
-      const dtSec = Math.min(0.05, Math.max(0.004, (now - lastTime) / 1000));
+      const rawDt = Math.min(0.05, Math.max(0.004, (now - lastTime) / 1000));
       lastTime = now;
+
+      if (hitstopTimerRef.current > 0) {
+        hitstopTimerRef.current = Math.max(0, hitstopTimerRef.current - rawDt);
+        renderer.render(scene, camera);
+        afterDraw(tick);
+        return;
+      }
+
+      const dtSec = rawDt;
       elapsed += dtSec;
       if (damageCooldown > 0) damageCooldown = Math.max(0, damageCooldown - dtSec);
+
+      // Update slash arc fade
+      if (slashVfxTimer > 0) {
+        slashVfxTimer = Math.max(0, slashVfxTimer - dtSec);
+        slashMat.opacity = (slashVfxTimer / 0.2) * 0.9;
+        slashArc.scale.setScalar(1 + (0.2 - slashVfxTimer) * 2.2);
+        if (slashVfxTimer <= 0) {
+          slashArc.visible = false;
+        }
+      }
 
       // Smooth cloud drift
       for (const c of cloudData) {
@@ -1143,7 +1762,6 @@ export const MinecraftHolikGame: React.FC<MinecraftHolikGameProps> = ({
         if (c.mesh.position.x > 34) c.mesh.position.x = -10;
       }
 
-      // Beacon ring & crystal spin/bob
       if (beaconBeamGroup.visible) {
         beaconRing.rotation.z = elapsed * 1.9;
         beaconRing.position.y = 1.25 + Math.sin(elapsed * 3) * 0.16;
@@ -1162,6 +1780,7 @@ export const MinecraftHolikGame: React.FC<MinecraftHolikGameProps> = ({
         }
 
         const buffs = aggregateGameBuffs(activeHolikRef.current, 'minecraft');
+        const crownMult = gearRef.current.hasCrown ? 1.25 : 1;
         playerRef.current = stepPlayerPhysics3D(
           worldRef.current.blocks,
           playerRef.current,
@@ -1169,7 +1788,7 @@ export const MinecraftHolikGame: React.FC<MinecraftHolikGameProps> = ({
             forward: Math.max(-1, Math.min(1, fwdKey + vIn.forward)),
             strafe: Math.max(-1, Math.min(1, strafeKey + vIn.strafe)),
             jump: Boolean(keys['Space'] || vIn.jump),
-            speedMult: buffs.speedMult,
+            speedMult: buffs.speedMult * crownMult,
           },
           dtSec
         );
@@ -1180,7 +1799,6 @@ export const MinecraftHolikGame: React.FC<MinecraftHolikGameProps> = ({
       playerMesh.rotation.y = p.yaw;
       playerMesh.visible = viewModeRef.current === 'third';
 
-      // Subtle walking bounce + pickaxe swing
       const horizSpeed = Math.hypot(p.vx, p.vz);
       if (horizSpeed > 0.4 && p.onGround) {
         playerBuilt.bodyMesh.position.y = 0.44 + Math.abs(Math.sin(elapsed * 12)) * 0.06;
@@ -1189,14 +1807,16 @@ export const MinecraftHolikGame: React.FC<MinecraftHolikGameProps> = ({
       }
       if (playerBuilt.armGroup) {
         if (armSwingRef.current > 0) {
-          armSwingRef.current = Math.max(0, armSwingRef.current - dtSec * 5.2);
-          playerBuilt.armGroup.rotation.x = -Math.sin(armSwingRef.current * Math.PI) * 1.3;
+          armSwingRef.current = Math.max(0, armSwingRef.current - dtSec * 5.6);
+          playerBuilt.armGroup.rotation.x = -Math.sin(armSwingRef.current * Math.PI) * 1.45;
+          playerBuilt.armGroup.rotation.y = Math.sin(armSwingRef.current * Math.PI) * 0.65;
         } else {
           playerBuilt.armGroup.rotation.x = 0;
+          playerBuilt.armGroup.rotation.y = 0;
         }
       }
 
-      // Position Camera (3rd-person orbit vs 1st-person eye)
+      // Position Camera
       const eyeX = p.x;
       const eyeY = p.y + PLAYER_EYE_HEIGHT;
       const eyeZ = p.z;
@@ -1215,7 +1835,6 @@ export const MinecraftHolikGame: React.FC<MinecraftHolikGameProps> = ({
         let camY = Math.max(1.8, eyeY + 1.05 - dirY * camBack);
         let camZ = eyeZ - dirZ * camBack;
 
-        // Prevent camera clipping underground
         const groundUnderCam = findSurfaceY(worldRef.current.blocks, camX, camZ) + 1.45;
         if (camY < groundUnderCam && camX >= 0 && camX < MC3D_SX && camZ >= 0 && camZ < MC3D_SZ) {
           camY = groundUnderCam;
@@ -1224,11 +1843,42 @@ export const MinecraftHolikGame: React.FC<MinecraftHolikGameProps> = ({
         camera.lookAt(eyeX + dirX * 3.5, eyeY + dirY * 2.5, eyeZ + dirZ * 3.5);
       }
 
-      // Update 3D Mobs (Villager & Creeper patrol + player bump)
-      for (const mob of mobs) {
+      // Update 3D Mobs (Villager, Creeper Chaser, Ranger Shooter, and Boss)
+      for (let mi = mobs.length - 1; mi >= 0; mi--) {
+        const mob = mobs[mi];
+        if (mob.koTimer > 0) {
+          mob.koTimer = Math.max(0, mob.koTimer - dtSec);
+          const ratio = mob.koTimer / 0.32;
+          mob.mesh.scale.setScalar(Math.max(0.05, ratio));
+          mob.mesh.rotation.z = (1 - ratio) * 1.4;
+          if (mob.koTimer <= 0) {
+            mobsGroup.remove(mob.mesh);
+            disposeObject3D(mob.mesh);
+            mobs.splice(mi, 1);
+            syncBossHud();
+          }
+          continue;
+        }
+
+        // Apply decaying knockback velocity
+        if (Math.hypot(mob.vx, mob.vz) > 0.05) {
+          const kCandX = Math.max(1.2, Math.min(MC3D_SX - 1.2, mob.x + mob.vx * dtSec));
+          const kCandZ = Math.max(1.2, Math.min(MC3D_SZ - 1.2, mob.z + mob.vz * dtSec));
+          const kGround = findSurfaceY(worldRef.current.blocks, kCandX, kCandZ) + 1;
+          if (Math.abs(kGround - mob.y) <= 1.8) {
+            mob.x = kCandX;
+            mob.z = kCandZ;
+            mob.y = kGround;
+          }
+          mob.vx *= Math.max(0, 1 - dtSec * 8);
+          mob.vz *= Math.max(0, 1 - dtSec * 8);
+        }
+
         if (mob.flashTimer > 0) {
           mob.flashTimer = Math.max(0, mob.flashTimer - dtSec);
-          mob.mesh.scale.setScalar(1.12);
+          mob.mesh.scale.setScalar(1.14);
+        } else if (mob.telegraphTimer > 0) {
+          mob.mesh.scale.setScalar(1 + Math.sin(elapsed * 28) * 0.12);
         } else {
           mob.mesh.scale.setScalar(1);
         }
@@ -1236,46 +1886,129 @@ export const MinecraftHolikGame: React.FC<MinecraftHolikGameProps> = ({
         const dxP = p.x - mob.x;
         const dzP = p.z - mob.z;
         const distP = Math.hypot(dxP, dzP);
+        if (mob.attackCooldown > 0) mob.attackCooldown = Math.max(0, mob.attackCooldown - dtSec);
 
-        if (mob.kind === 'creeper' && distP < 6.5 && distP > 0.4) {
-          mob.dirAngle = Math.atan2(-dxP, -dzP);
-        } else if (Math.random() < 0.015) {
-          mob.dirAngle += (Math.random() - 0.5) * 1.4;
-        }
+        if (mob.kind === 'ranger') {
+          if (distP < 11) {
+            mob.dirAngle = Math.atan2(-dxP, -dzP);
+            // Fire telegraphed orb when in sight range
+            if (mob.telegraphTimer > 0) {
+              mob.telegraphTimer = Math.max(0, mob.telegraphTimer - dtSec);
+              if (mob.telegraphTimer <= 0 && !isGameOverRef.current) {
+                const len = Math.hypot(dxP, dzP) || 1;
+                const orbMesh = new THREE.Mesh(orbGeo, orbMat);
+                orbMesh.position.set(mob.x, mob.y + 0.6, mob.z);
+                scene.add(orbMesh);
+                orbs.push({
+                  x: mob.x,
+                  y: mob.y + 0.6,
+                  z: mob.z,
+                  vx: (dxP / len) * 6.5,
+                  vy: ((p.y + 0.7 - (mob.y + 0.6)) / len) * 4.5,
+                  vz: (dzP / len) * 6.5,
+                  life: 2.2,
+                  mesh: orbMesh,
+                });
+                mob.attackCooldown = 2.6;
+              }
+            } else if (mob.attackCooldown <= 0 && distP > 2.2 && !isGameOverRef.current) {
+              mob.telegraphTimer = 0.45;
+            }
+          } else if (Math.random() < 0.015) {
+            mob.dirAngle += (Math.random() - 0.5) * 1.4;
+          }
 
-        const spd = mob.kind === 'creeper' ? 1.55 : 0.95;
-        const nx = Math.max(1.2, Math.min(MC3D_SX - 1.2, mob.x - Math.sin(mob.dirAngle) * spd * dtSec));
-        const nz = Math.max(1.2, Math.min(MC3D_SZ - 1.2, mob.z - Math.cos(mob.dirAngle) * spd * dtSec));
-        const nextGround = findSurfaceY(worldRef.current.blocks, nx, nz) + 1;
-        if (Math.abs(nextGround - mob.y) <= 1.5) {
-          mob.x = nx;
-          mob.z = nz;
-          mob.y = nextGround;
+          // Keep mid range (~5.5m)
+          const spd = distP < 4.5 ? -1.1 : distP < 10 ? 0.65 : 0.9;
+          const nx = Math.max(1.2, Math.min(MC3D_SX - 1.2, mob.x - Math.sin(mob.dirAngle) * spd * dtSec));
+          const nz = Math.max(1.2, Math.min(MC3D_SZ - 1.2, mob.z - Math.cos(mob.dirAngle) * spd * dtSec));
+          const nextGround = findSurfaceY(worldRef.current.blocks, nx, nz) + 1;
+          if (Math.abs(nextGround - mob.y) <= 1.5) {
+            mob.x = nx;
+            mob.z = nz;
+            mob.y = nextGround;
+          }
         } else {
-          mob.dirAngle += Math.PI * 0.75;
+          // Creeper, Boss, and Villager
+          if ((mob.kind === 'creeper' || mob.kind === 'boss') && distP < (mob.kind === 'boss' ? 11 : 7) && distP > 0.4) {
+            mob.dirAngle = Math.atan2(-dxP, -dzP);
+          } else if (Math.random() < 0.015) {
+            mob.dirAngle += (Math.random() - 0.5) * 1.4;
+          }
+
+          let spd = mob.kind === 'boss' ? 1.85 : mob.kind === 'creeper' ? 1.55 : 0.9;
+          if (mob.kind === 'boss' && distP < 9 && mob.attackCooldown <= 0 && mob.telegraphTimer <= 0) {
+            mob.telegraphTimer = 0.55;
+            mob.attackCooldown = 3.2;
+          }
+          if (mob.telegraphTimer > 0) {
+            mob.telegraphTimer = Math.max(0, mob.telegraphTimer - dtSec);
+            spd = 0.3;
+            if (mob.telegraphTimer <= 0 && mob.kind === 'boss') {
+              // Boss dash lunge + shockwave burst
+              const len = distP || 1;
+              mob.vx = (dxP / len) * 6.8;
+              mob.vz = (dzP / len) * 6.8;
+              spawnBreakBurst(mob.x - 0.5, mob.y, mob.z - 0.5, '#f43f5e', 12);
+              if (distP < 2.2) {
+                applyPlayerHit(1, `💥 הבוס ${mob.name} הלם בך (-1 ❤️)! התחמקו ותקפו עם החרב [F]`);
+              }
+            }
+          }
+
+          const nx = Math.max(1.2, Math.min(MC3D_SX - 1.2, mob.x - Math.sin(mob.dirAngle) * spd * dtSec));
+          const nz = Math.max(1.2, Math.min(MC3D_SZ - 1.2, mob.z - Math.cos(mob.dirAngle) * spd * dtSec));
+          const nextGround = findSurfaceY(worldRef.current.blocks, nx, nz) + 1;
+          if (Math.abs(nextGround - mob.y) <= (mob.kind === 'boss' ? 2.0 : 1.5)) {
+            mob.x = nx;
+            mob.z = nz;
+            mob.y = nextGround;
+          } else {
+            mob.dirAngle += Math.PI * 0.75;
+          }
         }
 
         mob.mesh.position.set(mob.x, mob.y + Math.abs(Math.sin(elapsed * 6 + mob.id)) * 0.06, mob.z);
         mob.mesh.rotation.y = mob.dirAngle;
 
         if (
-          mob.kind === 'creeper' &&
+          (mob.kind === 'creeper' || mob.kind === 'boss') &&
           !isGameOverRef.current &&
           damageCooldown <= 0 &&
-          distP < 0.85 &&
-          Math.abs(p.y - mob.y) < 1.4
+          distP < (mob.kind === 'boss' ? 1.25 : 0.85) &&
+          Math.abs(p.y - mob.y) < 1.6
         ) {
-          damageCooldown = 1.1;
-          heartsRef.current = Math.max(0, heartsRef.current - 1);
-          setHearts(heartsRef.current);
-          p.vy = 5.2;
-          setStatusMsg('אאוץ׳! חוליק קריפר פגע בך (-1 ❤️) — לחץ עליו להדיפה!');
-          playTone(170, 0.16, 'sawtooth', 0.07);
-          if (heartsRef.current <= 0) {
-            isGameOverRef.current = true;
-            setIsGameOver(true);
-            onRunFinishedRef.current?.(scoreRef.current, levelRef.current);
-          }
+          applyPlayerHit(
+            1,
+            mob.kind === 'boss'
+              ? `💥 הבוס ${mob.name} פגע בך (-1 ❤️)! תקפו חזרה עם [F]!`
+              : 'אאוץ׳! חוליק קריפר פגע בך (-1 ❤️) — תקפו עם החרב [F]!'
+          );
+        }
+      }
+
+      // Update Ranger Projectiles
+      for (let oi = orbs.length - 1; oi >= 0; oi--) {
+        const orb = orbs[oi];
+        orb.life -= dtSec;
+        orb.x += orb.vx * dtSec;
+        orb.y += orb.vy * dtSec;
+        orb.z += orb.vz * dtSec;
+        orb.mesh.position.set(orb.x, orb.y, orb.z);
+
+        const hitPlayer =
+          Math.hypot(orb.x - p.x, orb.z - p.z) < 0.55 &&
+          orb.y >= p.y &&
+          orb.y <= p.y + 1.65;
+        const hitWall = getBlock(worldRef.current.blocks, Math.floor(orb.x), Math.floor(orb.y), Math.floor(orb.z)) !== 0;
+
+        if (hitPlayer) {
+          applyPlayerHit(1, '🔮 פגע בך כדור אנרגיה של צלף אובסידיאן (-1 ❤️)!');
+          scene.remove(orb.mesh);
+          orbs.splice(oi, 1);
+        } else if (orb.life <= 0 || hitWall) {
+          scene.remove(orb.mesh);
+          orbs.splice(oi, 1);
         }
       }
 
@@ -1313,7 +2046,7 @@ export const MinecraftHolikGame: React.FC<MinecraftHolikGameProps> = ({
       particleInstanced.instanceMatrix.needsUpdate = true;
       if (particleInstanced.instanceColor) particleInstanced.instanceColor.needsUpdate = true;
 
-      // Update Hovered Block Wireframe every ~60ms
+      // Update Hovered Block Wireframe + Crack Indicator every ~60ms
       hoverCheckAccum += dtSec;
       if (hoverCheckAccum >= 0.06) {
         hoverCheckAccum = 0;
@@ -1322,9 +2055,19 @@ export const MinecraftHolikGame: React.FC<MinecraftHolikGameProps> = ({
         if (hit) {
           highlightBox.visible = true;
           highlightBox.position.set(hit.block.x + 0.5, hit.block.y + 0.5, hit.block.z + 0.5);
+          const bKey = `${hit.block.x},${hit.block.y},${hit.block.z}`;
+          const dmg = blockDamageMapRef.current.get(bKey) ?? 0;
+          if (dmg > 0) {
+            crackBox.visible = true;
+            crackBox.position.copy(highlightBox.position);
+            crackMat.opacity = Math.min(0.65, 0.2 + (dmg / Math.max(1, TILE_INFO[hit.tile].hardness)) * 0.45);
+          } else {
+            crackBox.visible = false;
+          }
           setTargetLabel(TILE_INFO[hit.tile].name);
         } else {
           highlightBox.visible = false;
+          crackBox.visible = false;
           setTargetLabel('כוונו לקובייה');
         }
       }
@@ -1332,7 +2075,7 @@ export const MinecraftHolikGame: React.FC<MinecraftHolikGameProps> = ({
       renderer.render(scene, camera);
 
       if (!disposed) {
-        animId = requestAnimationFrame(tick);
+        afterDraw(tick);
       }
     };
 
@@ -1353,6 +2096,12 @@ export const MinecraftHolikGame: React.FC<MinecraftHolikGameProps> = ({
       particleMat.dispose();
       highlightEdges.dispose();
       highlightMat.dispose();
+      crackBox.geometry.dispose();
+      crackMat.dispose();
+      slashGeo.dispose();
+      slashMat.dispose();
+      orbGeo.dispose();
+      orbMat.dispose();
       seaGeo.dispose();
       seaMat.dispose();
       cloudMat.dispose();
@@ -1370,9 +2119,9 @@ export const MinecraftHolikGame: React.FC<MinecraftHolikGameProps> = ({
       pmremGen?.dispose();
       renderer.dispose();
     };
-  }, [resetWorld]);
+  }, [advanceNextStage, resetWorld]);
 
-  // Scoped Keyboard Bindings for 3D Movement & Tool Hotbar
+  // Scoped Keyboard Bindings for Movement, Combat [F], Crafting [C], View [V], Hotbar [1..7]
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = document.activeElement?.tagName ?? '';
@@ -1391,6 +2140,11 @@ export const MinecraftHolikGame: React.FC<MinecraftHolikGameProps> = ({
       } else if (e.code === 'KeyV') {
         setViewMode((prev) => (prev === 'third' ? 'first' : 'third'));
         playTone(620, 0.06, 'triangle', 0.04);
+      } else if (e.code === 'KeyF') {
+        swordSwingFnRef.current?.();
+      } else if (e.code === 'KeyC') {
+        setIsCraftOpen((prev) => !prev);
+        playTone(580, 0.05, 'triangle', 0.04);
       }
     };
 
@@ -1413,26 +2167,52 @@ export const MinecraftHolikGame: React.FC<MinecraftHolikGameProps> = ({
     };
   }, []);
 
-  const stagePct = Math.min(100, Math.round((stageMined / Math.max(1, stageTarget)) * 100));
+  const craftableCount = useMemo(
+    () => CRAFT_RECIPES.filter((r) => canCraftRecipe(gearState.inventory, r.id)).length,
+    [gearState.inventory]
+  );
+
+  const activeSword = SWORD_SPECS[gearState.swordTier];
+  const activePickaxe = PICKAXE_SPECS[gearState.pickaxeTier];
+  const effectiveAttack = activeSword.damage + (gearState.hasCrown ? 2 : 0);
+
+  const stagePct =
+    quest.kind === 'defeat_boss' && bossHud
+      ? Math.min(100, Math.round(((bossHud.maxHp - bossHud.hp) / Math.max(1, bossHud.maxHp)) * 100))
+      : Math.min(100, Math.round((quest.progress / Math.max(1, quest.requiredCount)) * 100));
+
+  const questBadgeText =
+    quest.kind === 'craft_item'
+      ? '⚒️ משימת יצירה'
+      : quest.kind === 'find_rare'
+        ? '💎 חיפוש נדיר'
+        : '👑 ציד בוס';
 
   return (
-    <div className="flex flex-col gap-3">
-      {/* Explicit Stage Goal Banner */}
+    <div className="flex flex-col gap-2 sm:gap-3">
+      {/* Explicit Hard Stage Quest Banner */}
       <div
         data-testid="game-goal-banner"
-        className="rounded-xl bg-emerald-500/10 border border-emerald-400/35 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2.5"
+        className="rounded-xl bg-emerald-500/10 border border-emerald-400/35 px-3 py-1.5 sm:px-3.5 sm:py-2 flex flex-wrap items-center justify-between gap-2"
       >
-        <div className="text-xs font-extrabold text-emerald-200">
-          🎯 מטרת שלב {level}:{' '}
-          <span className="text-white">
-            כרו {stageMined}/{stageTarget} קוביות (או פוצצו את קריסטל המגדלור הזהוב = +{BEACON_CRYSTAL_PROGRESS})
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 text-[11px] sm:text-xs font-extrabold text-emerald-200">
+          <span className="px-2 py-0.5 rounded-md bg-amber-400/20 border border-amber-300/40 text-amber-200 text-[10px] sm:text-[11px]">
+            {questBadgeText}
+          </span>
+          <span>
+            שלב {level} — <span className="text-white">{quest.title}:</span>{' '}
+            <span className="text-slate-200 font-semibold hidden sm:inline">{quest.description}</span>
+            <span className="text-slate-200 font-semibold sm:hidden">{quest.targetLabel}</span>
           </span>
         </div>
         <div className="flex items-center gap-2">
           <span className="text-[11px] font-mono-tech tabular-nums text-amber-300 font-bold">
-            {stagePct}%
+            {quest.kind === 'defeat_boss' && bossHud
+              ? `${bossHud.hp}/${bossHud.maxHp} HP`
+              : `${quest.progress}/${quest.requiredCount}`}{' '}
+            ({stagePct}%)
           </span>
-          <div className="w-28 sm:w-36 h-2 rounded-full bg-slate-900 overflow-hidden shrink-0">
+          <div className="w-20 sm:w-32 h-2 rounded-full bg-slate-900 overflow-hidden shrink-0">
             <div
               className="h-full bg-gradient-to-l from-amber-400 to-emerald-400 transition-all duration-200"
               style={{ width: `${stagePct}%` }}
@@ -1441,8 +2221,8 @@ export const MinecraftHolikGame: React.FC<MinecraftHolikGameProps> = ({
         </div>
       </div>
 
-      {/* Top Minecraft 3D HUD Bar */}
-      <div className="glass-panel rounded-2xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
+      {/* Top Minecraft 3D Combat & Gear HUD Bar */}
+      <div className="glass-panel rounded-2xl px-3 py-2 sm:px-4 sm:py-2.5 flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-3 text-xs sm:text-sm">
           <span className="text-slate-300">
             ניקוד:{' '}
@@ -1457,13 +2237,36 @@ export const MinecraftHolikGame: React.FC<MinecraftHolikGameProps> = ({
           <span className="text-slate-600">·</span>
           <span className="text-slate-300">
             חיים:{' '}
-            <strong className="text-rose-300 font-mono-tech tabular-nums">{hearts} ❤️</strong>
+            <strong className="text-rose-300 font-mono-tech tabular-nums">
+              {hearts}/{maxHearts} ❤️
+            </strong>
           </span>
           <span className="text-slate-600">·</span>
-          <span className="text-xs font-bold text-amber-200">{targetLabel}</span>
+          <span className="text-xs font-bold text-cyan-200">
+            {activeSword.name} ({effectiveAttack} ⚔️) · {activePickaxe.name}
+          </span>
+          <span className="text-slate-600 hidden sm:inline">·</span>
+          <span className="text-xs font-bold text-amber-200 hidden sm:inline">{targetLabel}</span>
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            data-testid="craft-toggle-btn"
+            onClick={() => setIsCraftOpen((prev) => !prev)}
+            className={`px-3 py-1 rounded-lg border text-[11px] font-extrabold cursor-pointer flex items-center gap-1.5 ${
+              isCraftOpen
+                ? 'bg-amber-400 text-slate-950 border-amber-300'
+                : 'bg-amber-500/20 hover:bg-amber-500/30 border-amber-400/50 text-amber-200'
+            }`}
+          >
+            <span>⚒️ יצירה [C]</span>
+            {craftableCount > 0 && (
+              <span className="px-1.5 py-0.2 rounded-full bg-emerald-400 text-slate-950 font-mono-tech text-[10px]">
+                {craftableCount}
+              </span>
+            )}
+          </button>
           <button
             type="button"
             onClick={() => setViewMode((v) => (v === 'third' ? 'first' : 'third'))}
@@ -1481,9 +2284,40 @@ export const MinecraftHolikGame: React.FC<MinecraftHolikGameProps> = ({
         </div>
       </div>
 
-      {/* 3D WebGL Viewport Container (Isolated WebGL mount + HUD siblings without backdrop-blur) */}
-      <div className="relative w-full h-[430px] sm:h-[500px] rounded-2xl overflow-hidden border border-emerald-500/40 bg-sky-950 shadow-2xl">
-        {/* Empty isolated Three.js mount container */}
+      {/* Compact Resource Pouch Strip */}
+      <div
+        data-testid="minecraft-resources-bar"
+        className="rounded-xl bg-slate-900/90 border border-slate-800 px-2.5 py-1 sm:px-3 sm:py-1.5 flex flex-wrap items-center justify-between gap-1.5 text-[11px]"
+      >
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
+          {(Object.keys(RESOURCE_META) as ResourceId[]).map((resId) => {
+            const meta = RESOURCE_META[resId];
+            const count = gearState.inventory[resId] ?? 0;
+            return (
+              <span
+                key={resId}
+                className={`inline-flex items-center gap-1 font-bold ${
+                  count > 0 ? 'text-slate-100' : 'text-slate-500'
+                }`}
+              >
+                <span>{meta.emoji}</span>
+                <span className="hidden sm:inline">{meta.name}:</span>
+                <span className="font-mono-tech tabular-nums text-amber-300">{count}</span>
+              </span>
+            );
+          })}
+        </div>
+        {(gearState.hasShield || gearState.hasCrown) && (
+          <div className="flex items-center gap-1.5 text-[11px] font-bold text-emerald-300">
+            {gearState.hasShield && <span>🛡️ מגן אבירים</span>}
+            {gearState.hasCrown && <span>👑 כתר אנרגיה</span>}
+          </div>
+        )}
+      </div>
+
+      {/* 3D WebGL Viewport Container */}
+      <div className="relative w-full h-[380px] sm:h-[500px] rounded-2xl overflow-hidden border border-emerald-500/40 bg-sky-950 shadow-2xl">
+        {/* Isolated Three.js WebGL Mount */}
         <div ref={mountRef} className="w-full h-full" />
 
         {/* 1st-person reticle */}
@@ -1493,18 +2327,38 @@ export const MinecraftHolikGame: React.FC<MinecraftHolikGameProps> = ({
           </div>
         )}
 
-        {/* Non-blocking status pill (no backdrop-blur over WebGL) */}
-        <div className="pointer-events-none absolute top-3 right-3 left-3 flex items-center justify-between gap-2">
-          <div className="bg-slate-950/90 border border-slate-700/80 rounded-lg px-2.5 py-1 text-[11px] font-bold text-amber-200 truncate max-w-[72%]">
-            {statusMsg}
+        {/* Non-blocking status & Boss HP HUD */}
+        <div className="pointer-events-none absolute top-3 right-3 left-3 flex flex-col gap-2">
+          <div className="flex items-center justify-between gap-2">
+            <div className="bg-slate-950/92 border border-slate-700/80 rounded-lg px-2.5 py-1 text-[11px] font-bold text-amber-200 truncate max-w-[72%]">
+              {statusMsg}
+            </div>
+            <div className="bg-slate-950/92 border border-slate-700/80 rounded-lg px-2.5 py-1 text-[10px] text-slate-300 hidden sm:block">
+              גרירה: מצלמה · קליק: חצוב/בנה · [F] תקיפה · [C] יצירה
+            </div>
           </div>
-          <div className="bg-slate-950/90 border border-slate-700/80 rounded-lg px-2.5 py-1 text-[10px] text-slate-300 hidden sm:block">
-            גרירה: סובב מצלמה · קליק: חצוב/בנה
-          </div>
+
+          {bossHud && (
+            <div
+              data-testid="boss-hp-hud"
+              className="self-center bg-slate-950/92 border border-rose-500/60 rounded-xl px-3.5 py-1.5 flex items-center gap-3 shadow-lg"
+            >
+              <span className="text-xs font-extrabold text-rose-300">👑 {bossHud.name}</span>
+              <div className="w-32 sm:w-44 h-2.5 rounded-full bg-slate-800 overflow-hidden">
+                <div
+                  className="h-full bg-gradient-to-l from-amber-400 to-rose-500 transition-all duration-150"
+                  style={{ width: `${Math.max(0, Math.round((bossHud.hp / Math.max(1, bossHud.maxHp)) * 100))}%` }}
+                />
+              </div>
+              <span className="text-[11px] font-mono-tech tabular-nums text-white font-bold">
+                {bossHud.hp}/{bossHud.maxHp}
+              </span>
+            </div>
+          )}
         </div>
 
-        {/* Bottom-left Compact Movement & Camera Touch Pad (pointer-events-auto only on buttons) */}
-        {!isGameOver && (
+        {/* Bottom-left Movement & Jump Touch Pad */}
+        {!isGameOver && !isCraftOpen && (
           <div className="pointer-events-none absolute bottom-3 left-3 flex items-end gap-2">
             <div className="pointer-events-auto grid grid-cols-3 gap-1 bg-slate-950/88 p-1.5 rounded-xl border border-slate-700/80 select-none">
               <button
@@ -1581,42 +2435,145 @@ export const MinecraftHolikGame: React.FC<MinecraftHolikGameProps> = ({
           </div>
         )}
 
-        {/* Bottom-right Quick Mode Switcher */}
-        {!isGameOver && (
-          <div className="pointer-events-auto absolute bottom-3 right-3 flex items-center gap-1 bg-slate-950/90 p-1 rounded-xl border border-slate-700/80">
+        {/* Bottom-right Quick Sword Attack + Mode Switcher */}
+        {!isGameOver && !isCraftOpen && (
+          <div className="pointer-events-auto absolute bottom-3 right-3 flex flex-col items-end gap-1.5">
             <button
               type="button"
-              onClick={() => setActionMode('mine')}
-              className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold cursor-pointer ${
-                actionMode === 'mine' ? 'bg-amber-400 text-slate-950' : 'text-slate-300 hover:text-white'
-              }`}
+              data-testid="sword-attack-btn"
+              onClick={() => swordSwingFnRef.current?.()}
+              className="px-3.5 py-2 rounded-xl bg-gradient-to-l from-rose-500 to-amber-500 hover:brightness-110 border border-amber-200/70 text-xs font-extrabold text-slate-950 cursor-pointer shadow-lg"
             >
-              ⛏️ כרייה
+              ⚔️ תקוף בחרב [F] ({effectiveAttack} ❤️)
             </button>
-            <button
-              type="button"
-              onClick={() => setActionMode('build')}
-              className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold cursor-pointer ${
-                actionMode === 'build' ? 'bg-sky-400 text-slate-950' : 'text-slate-300 hover:text-white'
-              }`}
-            >
-              🧱 בנייה
-            </button>
-            <button
-              type="button"
-              onClick={() => setActionMode('auto')}
-              className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold cursor-pointer ${
-                actionMode === 'auto' ? 'bg-emerald-400 text-slate-950' : 'text-slate-300 hover:text-white'
-              }`}
-            >
-              ⚡ אוטומטי
-            </button>
+            <div className="flex items-center gap-1 bg-slate-950/90 p-1 rounded-xl border border-slate-700/80">
+              <button
+                type="button"
+                onClick={() => setActionMode('mine')}
+                className={`px-2 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
+                  actionMode === 'mine' ? 'bg-amber-400 text-slate-950' : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                ⛏️ כרייה
+              </button>
+              <button
+                type="button"
+                onClick={() => setActionMode('build')}
+                className={`px-2 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
+                  actionMode === 'build' ? 'bg-sky-400 text-slate-950' : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                🧱 בנייה
+              </button>
+              <button
+                type="button"
+                onClick={() => setActionMode('auto')}
+                className={`px-2 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
+                  actionMode === 'auto' ? 'bg-emerald-400 text-slate-950' : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                ⚡ אוטומטי
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Crafting Workbench Drawer Overlay (solid dark backdrop so 3D HUD never bleeds through) */}
+        {isCraftOpen && !isGameOver && (
+          <div
+            data-testid="crafting-bench-panel"
+            className="absolute inset-0 bg-slate-950 p-4 flex flex-col gap-3 overflow-y-auto z-20"
+          >
+            <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+              <div>
+                <h3 className="text-base font-extrabold text-amber-300">⚒️ שולחן היצירה והנפחייה</h3>
+                <p className="text-[11px] text-slate-300">
+                  חשלו חרבות לקרב, מכושים מהירים, שריון, שיקויים וחפצי אגדה ממשאבי המכרה!
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsCraftOpen(false)}
+                className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-bold text-white cursor-pointer"
+              >
+                ✖ סגור [C]
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+              {CRAFT_RECIPES.map((recipe) => {
+                const canCraft = canCraftRecipe(gearState.inventory, recipe.id);
+                const timesCrafted = gearState.craftedCounts[recipe.id] ?? 0;
+                const isTarget =
+                  quest.kind === 'craft_item' && quest.targetRecipeIds?.[0] === recipe.id;
+
+                return (
+                  <div
+                    key={recipe.id}
+                    className={`rounded-xl border p-3 flex flex-col justify-between gap-2 ${
+                      isTarget
+                        ? 'bg-emerald-500/10 border-emerald-400/60'
+                        : 'bg-slate-900/95 border-slate-800'
+                    }`}
+                  >
+                    <div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-sm font-extrabold text-white">
+                          {recipe.emoji} {recipe.name}
+                        </span>
+                        {isTarget && (
+                          <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-400/20 text-emerald-300">
+                            🎯 למשימה
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-slate-300 mt-1">{recipe.description}</p>
+                      <div className="flex flex-wrap gap-1.5 mt-2">
+                        {(Object.entries(recipe.ingredients) as [ResourceId, number][]).map(
+                          ([resId, qty]) => {
+                            const have = gearState.inventory[resId] ?? 0;
+                            const ok = have >= qty;
+                            const meta = RESOURCE_META[resId];
+                            return (
+                              <span
+                                key={resId}
+                                className={`text-[10px] px-1.5 py-0.5 rounded border font-mono-tech ${
+                                  ok
+                                    ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-200'
+                                    : 'bg-rose-500/10 border-rose-400/35 text-rose-200'
+                                }`}
+                              >
+                                {meta.emoji} {meta.name}: {have}/{qty}
+                              </span>
+                            );
+                          }
+                        )}
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={!canCraft}
+                      data-testid={`craft-btn-${recipe.id}`}
+                      onClick={() => handleCraft(recipe.id)}
+                      className={`w-full py-1.5 rounded-lg text-xs font-extrabold transition ${
+                        canCraft
+                          ? 'bg-amber-400 hover:bg-amber-300 text-slate-950 cursor-pointer'
+                          : 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                      }`}
+                    >
+                      {timesCrafted > 0 ? `צור שוב (${timesCrafted})` : 'חשול עכשיו ⚒️'}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
           </div>
         )}
 
         {/* Fallback if WebGL unavailable */}
         {rendererLost && (
-          <div className="absolute inset-0 bg-slate-950/95 flex flex-col items-center justify-center p-6 text-center gap-3">
+          <div className="absolute inset-0 bg-slate-950/95 flex flex-col items-center justify-center p-6 text-center gap-3 z-30">
             <div className="text-3xl">🧱</div>
             <h3 className="text-lg font-extrabold text-white">תצוגת WebGL 3D נעצרה</h3>
             <p className="text-xs text-slate-300">לחצו לאתחול מחדש של עולם החוליקים התלת-ממדי.</p>
@@ -1637,7 +2594,7 @@ export const MinecraftHolikGame: React.FC<MinecraftHolikGameProps> = ({
         {isGameOver && (
           <div
             data-testid="game-over-overlay"
-            className="absolute inset-0 bg-slate-950/92 flex flex-col items-center justify-center p-6 text-center gap-3"
+            className="absolute inset-0 bg-slate-950/92 flex flex-col items-center justify-center p-6 text-center gap-3 z-30"
           >
             <h3 className="text-2xl font-extrabold text-rose-300">החיים הסתיימו במכרה 3D!</h3>
             <p className="text-sm text-slate-200">
@@ -1659,9 +2616,21 @@ export const MinecraftHolikGame: React.FC<MinecraftHolikGameProps> = ({
       <div className="glass-panel rounded-2xl p-2 flex flex-wrap items-center justify-center gap-1.5 border border-slate-800">
         {HOTBAR_ITEMS.map((item, idx) => {
           const active = selectedSlot === idx;
+          const displayLabel =
+            item.kind === 'pickaxe'
+              ? activePickaxe.name
+              : item.kind === 'sword'
+                ? activeSword.name
+                : item.label;
+          const swatchColor =
+            item.kind === 'pickaxe'
+              ? activePickaxe.color
+              : item.kind === 'sword'
+                ? activeSword.bladeColor
+                : item.color;
           return (
             <button
-              key={item.tile}
+              key={`${item.kind}-${idx}`}
               type="button"
               onClick={() => {
                 setSelectedSlot(idx);
@@ -1676,16 +2645,16 @@ export const MinecraftHolikGame: React.FC<MinecraftHolikGameProps> = ({
               <span className="font-mono-tech text-[10px] text-slate-400">[{idx + 1}]</span>
               <span
                 className="w-3 h-3 rounded-sm border border-white/25 inline-block shrink-0"
-                style={{ backgroundColor: item.color }}
+                style={{ backgroundColor: swatchColor }}
               />
-              <span>{item.label}</span>
+              <span>{displayLabel}</span>
             </button>
           );
         })}
       </div>
 
       <p className="text-[11px] text-slate-400 text-center">
-        תזוזה תלת-ממדית: WASD / חצים · קפיצה: רווח · סיבוב מצלמה: גרירה או Q/E · חציבה/בנייה: קליק או מצב מהיר · [V] גוף ראשון/שלישי
+        תזוזה: WASD/חצים · קפיצה: רווח · מצלמה: גרירה/Q-E · חציבה/בנייה: קליק · חרב וקרב: [F] או מקש [2] · שולחן יצירה: [C] · מבט: [V]
       </p>
     </div>
   );

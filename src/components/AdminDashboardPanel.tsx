@@ -100,16 +100,21 @@ export const AdminDashboardPanel: React.FC<AdminDashboardPanelProps> = ({
 
   const handleAdjustUser = async (
     userId: string,
-    payload: { addKlonks?: number; grantHolikId?: string; newPassword?: string }
+    payload: { addKlonks?: number; deltaKlonks?: number; grantHolikId?: string; newPassword?: string }
   ) => {
     try {
+      const normalizedPayload: Record<string, unknown> = { ...payload };
+      if (typeof payload.addKlonks === 'number' && normalizedPayload.deltaKlonks === undefined) {
+        normalizedPayload.deltaKlonks = payload.addKlonks;
+        delete normalizedPayload.addKlonks;
+      }
       const res = await fetch(`/api/admin/users/${encodeURIComponent(userId)}/adjust`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${adminToken}`,
         },
-        body: JSON.stringify(payload),
+        body: JSON.stringify(normalizedPayload),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -118,7 +123,11 @@ export const AdminDashboardPanel: React.FC<AdminDashboardPanelProps> = ({
       }
       setNotice('פרטי המשתמש עודכנו בהצלחה.');
       playTone(640, 0.08, 'triangle', 0.05);
-      await fetchOverview();
+      if (data?.overview) {
+        setOverview(data.overview as AdminOverviewData);
+      } else {
+        await fetchOverview();
+      }
     } catch {
       setError('תקלה בתקשורת עם השרת.');
     }

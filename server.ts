@@ -16,7 +16,9 @@ import {
   buyHolikForUser,
   consumeStep1Token,
   equipHolikForUser,
+  flushStoreToDiskSync,
   getPublicLabContent,
+  getStoreHealthSnapshot,
   heartbeatUserSession,
   issueAdminToken,
   issueStep1Token,
@@ -41,7 +43,55 @@ const IS_PROD =
   (!IS_TSX_DEV && HAS_PROD_BUILD);
 const PORT = IS_PROD ? Number(process.env.PORT) || 3000 : 3000;
 const app = express();
-app.use(express.json({ limit: '4mb' }));
+app.disable('x-powered-by');
+app.set('trust proxy', 1);
+app.use(express.json({ limit: '2mb' }));
+
+// Global security headers & strict no-store for authenticated API routes
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  if (
+    req.path.startsWith('/api/auth/') ||
+    req.path.startsWith('/api/user/') ||
+    req.path.startsWith('/api/admin')
+  ) {
+    res.setHeader('Cache-Control', 'no-store');
+  }
+  next();
+});
+
+function createRateLimiter(maxRequests: number, windowMs: number, message: string) {
+  const buckets = new Map<string, { count: number; resetAt: number }>();
+  let lastPrune = Date.now();
+  return (req: express.Request, res: express.Response, next: express.NextFunction) => {
+    const now = Date.now();
+    if (now - lastPrune > windowMs) {
+      lastPrune = now;
+      for (const [k, v] of buckets) {
+        if (now >= v.resetAt) buckets.delete(k);
+      }
+    }
+    const clientKey = `${req.ip || 'unknown'}:${req.path}`;
+    let entry = buckets.get(clientKey);
+    if (!entry || now >= entry.resetAt) {
+      entry = { count: 1, resetAt: now + windowMs };
+      buckets.set(clientKey, entry);
+      next();
+      return;
+    }
+    entry.count += 1;
+    if (entry.count > maxRequests) {
+      res.status(429).json({ ok: false, error: 'RATE_LIMITED', message });
+      return;
+    }
+    next();
+  };
+}
+
+const authRateLimit = createRateLimiter(35, 60_000, 'יותר מדי ניסיונות התחברות. המתינו כדקה ונסו שוב.');
+const rewardRateLimit = createRateLimiter(60, 60_000, 'קצב עדכון הפרסים מהיר מדי — המתינו רגע.');
+const adminRateLimit = createRateLimiter(25, 60_000, 'יותר מדי ניסיונות אימות מנהל.');
 
 function extractBearer(req: express.Request): string | undefined {
   const auth = req.headers.authorization;
@@ -426,8 +476,17 @@ function extractUserSeal(req: express.Request): string | undefined {
   return undefined;
 }
 
+// Fast server health & store metrics probe
+app.get('/api/health', (_req, res) => {
+  res.json({
+    ok: true,
+    uptimeSec: Math.round(process.uptime()),
+    store: getStoreHealthSnapshot(),
+  });
+});
+
 // Site Auth (Username + Password only)
-app.post('/api/auth/register', (req, res) => {
+app.post('/api/auth/register', authRateLimit, (req, res) => {
   const { username, password } = (req.body ?? {}) as { username?: unknown; password?: unknown };
   const result = registerSiteUser(username, password);
   if (!result.ok) {
@@ -443,7 +502,7 @@ app.post('/api/auth/register', (req, res) => {
   });
 });
 
-app.post('/api/auth/login', (req, res) => {
+app.post('/api/auth/login', authRateLimit, (req, res) => {
   const { username, password } = (req.body ?? {}) as { username?: unknown; password?: unknown };
   const result = loginSiteUser(username, password);
   if (!result.ok) {
@@ -482,7 +541,7 @@ app.post('/api/auth/logout', (req, res) => {
 });
 
 // User Klonks Economy & Chest/Shop actions
-app.post('/api/user/reward', (req, res) => {
+app.post('/api/user/reward', rewardRateLimit, (req, res) => {
   const token = extractBearer(req);
   if (!token) {
     res.status(401).json({ ok: false, message: 'נדרשת התחברות.' });
@@ -538,7 +597,7 @@ app.get('/api/public-content', (_req, res) => {
 
 // Admin Two-Step Verification
 // Step 1: called from Holik AI chat without exposing secrets or emitting 401 on regular messages
-app.post('/api/admin-check-step1', (req, res) => {
+app.post('/api/admin-check-step1', adminRateLimit, (req, res) => {
   const submitted1 = req.body && typeof req.body.password1 === 'string' ? req.body.password1 : '';
   const expected1 = process.env.ADMIN_PASSWORD ?? '';
   if (verifyAdminPassword(submitted1, expected1)) {
@@ -550,7 +609,7 @@ app.post('/api/admin-check-step1', (req, res) => {
 });
 
 // Step 2: verifies step1Token (or password1) AND ADMIN_PASSWORD_2 -> returns 200 + adminToken, or 401
-app.post('/api/admin-verify', (req, res) => {
+app.post('/api/admin-verify', adminRateLimit, (req, res) => {
   const body = (req.body ?? {}) as {
     step1Token?: unknown;
     password1?: unknown;
@@ -714,9 +773,17 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`Server running on http://0.0.0.0:${PORT}`);
   });
+
+  const gracefulShutdown = () => {
+    flushStoreToDiskSync();
+    server.close(() => process.exit(0));
+  };
+  process.once('SIGTERM', gracefulShutdown);
+  process.once('SIGINT', gracefulShutdown);
+  process.on('beforeExit', () => flushStoreToDiskSync());
 }
 
 startServer().catch((err) => {
