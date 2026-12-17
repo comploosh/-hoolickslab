@@ -2189,16 +2189,15 @@ export const MinecraftHolikGame: React.FC<MinecraftHolikGameProps> = ({
         : '👑 ציד בוס';
 
   return (
-    <div className="flex flex-col gap-2 sm:gap-3">
+    <div className="flex flex-col gap-2.5 sm:gap-3">
       {/* Explicit Hard Stage Quest Banner */}
       <div
         data-testid="game-goal-banner"
-        className="rounded-xl bg-emerald-500/10 border border-emerald-400/35 px-3 py-1.5 sm:px-3.5 sm:py-2 flex flex-wrap items-center justify-between gap-2"
+        className="game-goal-strip game-goal-strip-emerald rounded-xl px-3.5 py-2 flex flex-wrap items-center justify-between gap-2"
       >
-        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 text-[11px] sm:text-xs font-extrabold text-emerald-200">
-          <span className="px-2 py-0.5 rounded-md bg-amber-400/20 border border-amber-300/40 text-amber-200 text-[10px] sm:text-[11px]">
-            {questBadgeText}
-          </span>
+        <div className="flex flex-wrap items-center gap-2 text-[11px] sm:text-xs font-extrabold text-emerald-200">
+          <span className="text-amber-300">{questBadgeText}</span>
+          <span className="text-slate-600" aria-hidden="true">·</span>
           <span>
             שלב {level} — <span className="text-white">{quest.title}:</span>{' '}
             <span className="text-slate-200 font-semibold hidden sm:inline">{quest.description}</span>
@@ -2212,9 +2211,9 @@ export const MinecraftHolikGame: React.FC<MinecraftHolikGameProps> = ({
               : `${quest.progress}/${quest.requiredCount}`}{' '}
             ({stagePct}%)
           </span>
-          <div className="w-20 sm:w-32 h-2 rounded-full bg-slate-900 overflow-hidden shrink-0">
+          <div className="game-progress-track w-20 sm:w-32 h-2.5 rounded-full overflow-hidden shrink-0">
             <div
-              className="h-full bg-gradient-to-l from-amber-400 to-emerald-400 transition-all duration-200"
+              className="game-progress-fill h-full bg-gradient-to-l from-amber-400 to-emerald-400 transition-all duration-200"
               style={{ width: `${stagePct}%` }}
             />
           </div>
@@ -2222,7 +2221,7 @@ export const MinecraftHolikGame: React.FC<MinecraftHolikGameProps> = ({
       </div>
 
       {/* Top Minecraft 3D Combat & Gear HUD Bar */}
-      <div className="glass-panel rounded-2xl px-3 py-2 sm:px-4 sm:py-2.5 flex flex-wrap items-center justify-between gap-2">
+      <div className="game-hud-strip rounded-2xl px-3.5 py-2 sm:px-4 sm:py-2.5 flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-3 text-xs sm:text-sm">
           <span className="text-slate-300">
             ניקוד:{' '}
@@ -2249,35 +2248,35 @@ export const MinecraftHolikGame: React.FC<MinecraftHolikGameProps> = ({
           <span className="text-xs font-bold text-amber-200 hidden sm:inline">{targetLabel}</span>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             data-testid="craft-toggle-btn"
             onClick={() => setIsCraftOpen((prev) => !prev)}
-            className={`px-3 py-1 rounded-lg border text-[11px] font-extrabold cursor-pointer flex items-center gap-1.5 ${
+            className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${
               isCraftOpen
-                ? 'bg-amber-400 text-slate-950 border-amber-300'
-                : 'bg-amber-500/20 hover:bg-amber-500/30 border-amber-400/50 text-amber-200'
+                ? 'game-btn-amber min-h-[34px]'
+                : 'game-btn-tactile min-h-[34px] border-amber-400/50 text-amber-200'
             }`}
           >
             <span>⚒️ יצירה [C]</span>
             {craftableCount > 0 && (
-              <span className="px-1.5 py-0.2 rounded-full bg-emerald-400 text-slate-950 font-mono-tech text-[10px]">
-                {craftableCount}
+              <span className="font-mono-tech text-[11px] text-emerald-300">
+                ({craftableCount})
               </span>
             )}
           </button>
           <button
             type="button"
             onClick={() => setViewMode((v) => (v === 'third' ? 'first' : 'third'))}
-            className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-sky-400/40 text-[11px] font-bold text-sky-200 cursor-pointer"
+            className="game-btn-tactile min-h-[34px] px-3 rounded-xl border-sky-400/40 text-[11px] font-bold text-sky-200 cursor-pointer whitespace-nowrap"
           >
             {viewMode === 'third' ? '🎥 גוף שלישי [V]' : '👁️ גוף ראשון [V]'}
           </button>
           <button
             type="button"
             onClick={() => resetWorld(false)}
-            className="px-2.5 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 text-[11px] font-bold text-emerald-200 cursor-pointer"
+            className="game-btn-tactile min-h-[34px] px-3 rounded-xl border-emerald-400/40 text-[11px] font-bold text-emerald-200 cursor-pointer whitespace-nowrap"
           >
             עולם 3D חדש 🌍
           </button>
@@ -2287,9 +2286,9 @@ export const MinecraftHolikGame: React.FC<MinecraftHolikGameProps> = ({
       {/* Compact Resource Pouch Strip */}
       <div
         data-testid="minecraft-resources-bar"
-        className="rounded-xl bg-slate-900/90 border border-slate-800 px-2.5 py-1 sm:px-3 sm:py-1.5 flex flex-wrap items-center justify-between gap-1.5 text-[11px]"
+        className="game-hud-strip rounded-xl px-3 py-1.5 sm:px-4 flex flex-wrap items-center justify-between gap-1.5 text-[11px]"
       >
-        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
           {(Object.keys(RESOURCE_META) as ResourceId[]).map((resId) => {
             const meta = RESOURCE_META[resId];
             const count = gearState.inventory[resId] ?? 0;
@@ -2308,7 +2307,7 @@ export const MinecraftHolikGame: React.FC<MinecraftHolikGameProps> = ({
           })}
         </div>
         {(gearState.hasShield || gearState.hasCrown) && (
-          <div className="flex items-center gap-1.5 text-[11px] font-bold text-emerald-300">
+          <div className="flex items-center gap-2 text-[11px] font-bold text-emerald-300">
             {gearState.hasShield && <span>🛡️ מגן אבירים</span>}
             {gearState.hasCrown && <span>👑 כתר אנרגיה</span>}
           </div>
@@ -2316,7 +2315,7 @@ export const MinecraftHolikGame: React.FC<MinecraftHolikGameProps> = ({
       </div>
 
       {/* 3D WebGL Viewport Container */}
-      <div className="relative w-full h-[380px] sm:h-[500px] rounded-2xl overflow-hidden border border-emerald-500/40 bg-sky-950 shadow-2xl">
+      <div className="game-canvas-bezel relative w-full h-[380px] sm:h-[500px] rounded-2xl overflow-hidden border-emerald-500/40 bg-sky-950">
         {/* Isolated Three.js WebGL Mount */}
         <div ref={mountRef} className="w-full h-full" />
 
@@ -2341,10 +2340,10 @@ export const MinecraftHolikGame: React.FC<MinecraftHolikGameProps> = ({
           {bossHud && (
             <div
               data-testid="boss-hp-hud"
-              className="self-center bg-slate-950/92 border border-rose-500/60 rounded-xl px-3.5 py-1.5 flex items-center gap-3 shadow-lg"
+              className="self-center bg-slate-950/94 border border-rose-500/60 rounded-xl px-4 py-1.5 flex items-center gap-3 shadow-lg"
             >
               <span className="text-xs font-extrabold text-rose-300">👑 {bossHud.name}</span>
-              <div className="w-32 sm:w-44 h-2.5 rounded-full bg-slate-800 overflow-hidden">
+              <div className="game-progress-track w-32 sm:w-44 h-2.5 rounded-full overflow-hidden">
                 <div
                   className="h-full bg-gradient-to-l from-amber-400 to-rose-500 transition-all duration-150"
                   style={{ width: `${Math.max(0, Math.round((bossHud.hp / Math.max(1, bossHud.maxHp)) * 100))}%` }}
@@ -2360,14 +2359,14 @@ export const MinecraftHolikGame: React.FC<MinecraftHolikGameProps> = ({
         {/* Bottom-left Movement & Jump Touch Pad */}
         {!isGameOver && !isCraftOpen && (
           <div className="pointer-events-none absolute bottom-3 left-3 flex items-end gap-2">
-            <div className="pointer-events-auto grid grid-cols-3 gap-1 bg-slate-950/88 p-1.5 rounded-xl border border-slate-700/80 select-none">
+            <div className="pointer-events-auto grid grid-cols-3 gap-1 bg-slate-950/90 p-1.5 rounded-xl border border-slate-700/80 select-none">
               <button
                 type="button"
                 aria-label="סובב שמאלה"
                 onPointerDown={() => (virtualInputRef.current.turn = 1)}
                 onPointerUp={() => (virtualInputRef.current.turn = 0)}
                 onPointerLeave={() => (virtualInputRef.current.turn = 0)}
-                className="w-8 h-8 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-bold text-sky-200 cursor-pointer"
+                className="w-9 h-9 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-bold text-sky-200 cursor-pointer"
               >
                 ⟲
               </button>
@@ -2377,7 +2376,7 @@ export const MinecraftHolikGame: React.FC<MinecraftHolikGameProps> = ({
                 onPointerDown={() => (virtualInputRef.current.forward = 1)}
                 onPointerUp={() => (virtualInputRef.current.forward = 0)}
                 onPointerLeave={() => (virtualInputRef.current.forward = 0)}
-                className="w-8 h-8 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-bold text-white cursor-pointer"
+                className="w-9 h-9 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-bold text-white cursor-pointer"
               >
                 ▲
               </button>
@@ -2387,7 +2386,7 @@ export const MinecraftHolikGame: React.FC<MinecraftHolikGameProps> = ({
                 onPointerDown={() => (virtualInputRef.current.turn = -1)}
                 onPointerUp={() => (virtualInputRef.current.turn = 0)}
                 onPointerLeave={() => (virtualInputRef.current.turn = 0)}
-                className="w-8 h-8 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-bold text-sky-200 cursor-pointer"
+                className="w-9 h-9 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-bold text-sky-200 cursor-pointer"
               >
                 ⟳
               </button>
@@ -2397,7 +2396,7 @@ export const MinecraftHolikGame: React.FC<MinecraftHolikGameProps> = ({
                 onPointerDown={() => (virtualInputRef.current.strafe = -1)}
                 onPointerUp={() => (virtualInputRef.current.strafe = 0)}
                 onPointerLeave={() => (virtualInputRef.current.strafe = 0)}
-                className="w-8 h-8 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-bold text-white cursor-pointer"
+                className="w-9 h-9 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-bold text-white cursor-pointer"
               >
                 ◀
               </button>
@@ -2407,7 +2406,7 @@ export const MinecraftHolikGame: React.FC<MinecraftHolikGameProps> = ({
                 onPointerDown={() => (virtualInputRef.current.forward = -1)}
                 onPointerUp={() => (virtualInputRef.current.forward = 0)}
                 onPointerLeave={() => (virtualInputRef.current.forward = 0)}
-                className="w-8 h-8 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-bold text-white cursor-pointer"
+                className="w-9 h-9 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-bold text-white cursor-pointer"
               >
                 ▼
               </button>
@@ -2417,7 +2416,7 @@ export const MinecraftHolikGame: React.FC<MinecraftHolikGameProps> = ({
                 onPointerDown={() => (virtualInputRef.current.strafe = 1)}
                 onPointerUp={() => (virtualInputRef.current.strafe = 0)}
                 onPointerLeave={() => (virtualInputRef.current.strafe = 0)}
-                className="w-8 h-8 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-bold text-white cursor-pointer"
+                className="w-9 h-9 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-bold text-white cursor-pointer"
               >
                 ▶
               </button>
@@ -2428,7 +2427,7 @@ export const MinecraftHolikGame: React.FC<MinecraftHolikGameProps> = ({
               onPointerDown={() => (virtualInputRef.current.jump = true)}
               onPointerUp={() => (virtualInputRef.current.jump = false)}
               onPointerLeave={() => (virtualInputRef.current.jump = false)}
-              className="pointer-events-auto px-3 py-2.5 rounded-xl bg-emerald-600/95 hover:bg-emerald-500 border border-emerald-300/60 text-xs font-extrabold text-white cursor-pointer shadow-lg"
+              className="game-btn-emerald min-h-[38px] pointer-events-auto px-3.5 py-2 rounded-xl text-xs font-extrabold cursor-pointer whitespace-nowrap"
             >
               קפוץ ⬆
             </button>
@@ -2442,15 +2441,15 @@ export const MinecraftHolikGame: React.FC<MinecraftHolikGameProps> = ({
               type="button"
               data-testid="sword-attack-btn"
               onClick={() => swordSwingFnRef.current?.()}
-              className="px-3.5 py-2 rounded-xl bg-gradient-to-l from-rose-500 to-amber-500 hover:brightness-110 border border-amber-200/70 text-xs font-extrabold text-slate-950 cursor-pointer shadow-lg"
+              className="game-btn-amber min-h-[38px] px-4 py-2 rounded-xl text-xs font-extrabold cursor-pointer whitespace-nowrap"
             >
               ⚔️ תקוף בחרב [F] ({effectiveAttack} ❤️)
             </button>
-            <div className="flex items-center gap-1 bg-slate-950/90 p-1 rounded-xl border border-slate-700/80">
+            <div className="game-segmented-rail flex items-center gap-1 p-1 rounded-xl">
               <button
                 type="button"
                 onClick={() => setActionMode('mine')}
-                className={`px-2 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer whitespace-nowrap ${
                   actionMode === 'mine' ? 'bg-amber-400 text-slate-950' : 'text-slate-300 hover:text-white'
                 }`}
               >
@@ -2459,7 +2458,7 @@ export const MinecraftHolikGame: React.FC<MinecraftHolikGameProps> = ({
               <button
                 type="button"
                 onClick={() => setActionMode('build')}
-                className={`px-2 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer whitespace-nowrap ${
                   actionMode === 'build' ? 'bg-sky-400 text-slate-950' : 'text-slate-300 hover:text-white'
                 }`}
               >
@@ -2468,7 +2467,7 @@ export const MinecraftHolikGame: React.FC<MinecraftHolikGameProps> = ({
               <button
                 type="button"
                 onClick={() => setActionMode('auto')}
-                className={`px-2 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer whitespace-nowrap ${
                   actionMode === 'auto' ? 'bg-emerald-400 text-slate-950' : 'text-slate-300 hover:text-white'
                 }`}
               >
@@ -2482,9 +2481,9 @@ export const MinecraftHolikGame: React.FC<MinecraftHolikGameProps> = ({
         {isCraftOpen && !isGameOver && (
           <div
             data-testid="crafting-bench-panel"
-            className="absolute inset-0 bg-slate-950 p-4 flex flex-col gap-3 overflow-y-auto z-20"
+            className="absolute inset-0 bg-slate-950 p-4 sm:p-5 flex flex-col gap-3.5 overflow-y-auto z-20"
           >
-            <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+            <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
               <div>
                 <h3 className="text-base font-extrabold text-amber-300">⚒️ שולחן היצירה והנפחייה</h3>
                 <p className="text-[11px] text-slate-300">
@@ -2494,13 +2493,13 @@ export const MinecraftHolikGame: React.FC<MinecraftHolikGameProps> = ({
               <button
                 type="button"
                 onClick={() => setIsCraftOpen(false)}
-                className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-bold text-white cursor-pointer"
+                className="game-btn-tactile min-h-[34px] px-3 rounded-lg text-xs font-bold text-white cursor-pointer whitespace-nowrap"
               >
                 ✖ סגור [C]
               </button>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
               {CRAFT_RECIPES.map((recipe) => {
                 const canCraft = canCraftRecipe(gearState.inventory, recipe.id);
                 const timesCrafted = gearState.craftedCounts[recipe.id] ?? 0;
@@ -2510,10 +2509,8 @@ export const MinecraftHolikGame: React.FC<MinecraftHolikGameProps> = ({
                 return (
                   <div
                     key={recipe.id}
-                    className={`rounded-xl border p-3 flex flex-col justify-between gap-2 ${
-                      isTarget
-                        ? 'bg-emerald-500/10 border-emerald-400/60'
-                        : 'bg-slate-900/95 border-slate-800'
+                    className={`rounded-xl p-3.5 flex flex-col justify-between gap-2.5 ${
+                      isTarget ? 'mc-craft-card-target' : 'mc-craft-card'
                     }`}
                   >
                     <div>
@@ -2522,13 +2519,13 @@ export const MinecraftHolikGame: React.FC<MinecraftHolikGameProps> = ({
                           {recipe.emoji} {recipe.name}
                         </span>
                         {isTarget && (
-                          <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-400/20 text-emerald-300">
+                          <span className="text-[10px] font-extrabold text-emerald-300">
                             🎯 למשימה
                           </span>
                         )}
                       </div>
                       <p className="text-[11px] text-slate-300 mt-1">{recipe.description}</p>
-                      <div className="flex flex-wrap gap-1.5 mt-2">
+                      <div className="flex flex-wrap gap-2 mt-2 text-[11px] font-mono-tech tabular-nums">
                         {(Object.entries(recipe.ingredients) as [ResourceId, number][]).map(
                           ([resId, qty]) => {
                             const have = gearState.inventory[resId] ?? 0;
@@ -2537,11 +2534,7 @@ export const MinecraftHolikGame: React.FC<MinecraftHolikGameProps> = ({
                             return (
                               <span
                                 key={resId}
-                                className={`text-[10px] px-1.5 py-0.5 rounded border font-mono-tech ${
-                                  ok
-                                    ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-200'
-                                    : 'bg-rose-500/10 border-rose-400/35 text-rose-200'
-                                }`}
+                                className={ok ? 'text-emerald-300 font-bold' : 'text-rose-300 font-semibold'}
                               >
                                 {meta.emoji} {meta.name}: {have}/{qty}
                               </span>
@@ -2556,10 +2549,10 @@ export const MinecraftHolikGame: React.FC<MinecraftHolikGameProps> = ({
                       disabled={!canCraft}
                       data-testid={`craft-btn-${recipe.id}`}
                       onClick={() => handleCraft(recipe.id)}
-                      className={`w-full py-1.5 rounded-lg text-xs font-extrabold transition ${
+                      className={`w-full py-2 rounded-lg text-xs font-extrabold transition whitespace-nowrap ${
                         canCraft
-                          ? 'bg-amber-400 hover:bg-amber-300 text-slate-950 cursor-pointer'
-                          : 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                          ? 'game-btn-amber min-h-[36px] cursor-pointer'
+                          : 'bg-slate-800/80 text-slate-500 cursor-not-allowed min-h-[36px]'
                       }`}
                     >
                       {timesCrafted > 0 ? `צור שוב (${timesCrafted})` : 'חשול עכשיו ⚒️'}
@@ -2573,20 +2566,22 @@ export const MinecraftHolikGame: React.FC<MinecraftHolikGameProps> = ({
 
         {/* Fallback if WebGL unavailable */}
         {rendererLost && (
-          <div className="absolute inset-0 bg-slate-950/95 flex flex-col items-center justify-center p-6 text-center gap-3 z-30">
-            <div className="text-3xl">🧱</div>
-            <h3 className="text-lg font-extrabold text-white">תצוגת WebGL 3D נעצרה</h3>
-            <p className="text-xs text-slate-300">לחצו לאתחול מחדש של עולם החוליקים התלת-ממדי.</p>
-            <button
-              type="button"
-              onClick={() => {
-                setRendererLost(false);
-                resetWorld(true);
-              }}
-              className="px-4 py-2 rounded-xl bg-amber-400 text-slate-950 font-extrabold text-xs cursor-pointer"
-            >
-              אתחל עולם 3D 🔄
-            </button>
+          <div className="game-overlay-backdrop absolute inset-0 flex flex-col items-center justify-center p-6 text-center z-30">
+            <div className="game-overlay-dialog w-full max-w-sm rounded-2xl p-6 space-y-3">
+              <div className="text-3xl">🧱</div>
+              <h3 className="text-lg font-extrabold text-white">תצוגת WebGL 3D נעצרה</h3>
+              <p className="text-xs text-slate-300">לחצו לאתחול מחדש של עולם החוליקים התלת-ממדי.</p>
+              <button
+                type="button"
+                onClick={() => {
+                  setRendererLost(false);
+                  resetWorld(true);
+                }}
+                className="game-btn-amber px-5 py-2 rounded-xl font-extrabold text-xs cursor-pointer whitespace-nowrap"
+              >
+                אתחל עולם 3D 🔄
+              </button>
+            </div>
           </div>
         )}
 
@@ -2594,26 +2589,28 @@ export const MinecraftHolikGame: React.FC<MinecraftHolikGameProps> = ({
         {isGameOver && (
           <div
             data-testid="game-over-overlay"
-            className="absolute inset-0 bg-slate-950/92 flex flex-col items-center justify-center p-6 text-center gap-3 z-30"
+            className="game-overlay-backdrop absolute inset-0 flex flex-col items-center justify-center p-6 text-center z-30"
           >
-            <h3 className="text-2xl font-extrabold text-rose-300">החיים הסתיימו במכרה 3D!</h3>
-            <p className="text-sm text-slate-200">
-              ניקוד סופי:{' '}
-              <strong className="text-amber-300 font-mono-tech">{score.toLocaleString('he-IL')}</strong> · שלב {level}
-            </p>
-            <button
-              type="button"
-              onClick={() => resetWorld(false)}
-              className="amber-cta-glow px-5 py-2.5 rounded-xl bg-gradient-to-l from-amber-400 to-orange-500 text-slate-950 font-extrabold text-sm cursor-pointer"
-            >
-              שחק שוב 🔄
-            </button>
+            <div className="game-overlay-dialog w-full max-w-sm rounded-2xl p-6 space-y-3.5 border-rose-500/40">
+              <h3 className="text-2xl font-extrabold text-rose-300">החיים הסתיימו במכרה 3D!</h3>
+              <p className="text-sm text-slate-200">
+                ניקוד סופי:{' '}
+                <strong className="text-amber-300 font-mono-tech tabular-nums">{score.toLocaleString('he-IL')}</strong> · שלב {level}
+              </p>
+              <button
+                type="button"
+                onClick={() => resetWorld(false)}
+                className="game-btn-amber px-6 py-2.5 rounded-xl font-extrabold text-sm cursor-pointer whitespace-nowrap"
+              >
+                שחק שוב 🔄
+              </button>
+            </div>
           </div>
         )}
       </div>
 
       {/* Minecraft 3D Hotbar */}
-      <div className="glass-panel rounded-2xl p-2 flex flex-wrap items-center justify-center gap-1.5 border border-slate-800">
+      <div className="mc-hotbar-dock rounded-2xl p-2 flex flex-wrap items-center justify-center gap-2">
         {HOTBAR_ITEMS.map((item, idx) => {
           const active = selectedSlot === idx;
           const displayLabel =
@@ -2636,10 +2633,10 @@ export const MinecraftHolikGame: React.FC<MinecraftHolikGameProps> = ({
                 setSelectedSlot(idx);
                 playTone(520, 0.04, 'sine', 0.04);
               }}
-              className={`px-2.5 py-1.5 rounded-xl border text-[11px] font-bold transition flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+              className={`px-3 py-1.5 rounded-xl text-[11px] font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
                 active
-                  ? 'bg-emerald-500/25 border-emerald-400 text-white shadow'
-                  : 'bg-slate-900/90 border-slate-800 text-slate-300 hover:border-slate-600'
+                  ? 'mc-hotbar-slot-active text-white'
+                  : 'mc-hotbar-slot text-slate-300 hover:border-slate-500'
               }`}
             >
               <span className="font-mono-tech text-[10px] text-slate-400">[{idx + 1}]</span>

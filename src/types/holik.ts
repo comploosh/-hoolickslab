@@ -32,7 +32,11 @@ export type HolikGameId =
   | 'simon'
   | 'math'
   | 'clicker'
-  | 'dino';
+  | 'dino'
+  | 'duel_hockey'
+  | 'duel_pong'
+  | 'duel_tanks'
+  | 'coop_collect';
 
 export type HolikTier = 'starter' | 'common' | 'rare' | 'epic' | 'legendary' | 'mythic';
 

@@ -194,5 +194,44 @@ export const GameIcon: React.FC<GameIconProps> = ({ gameId, className = 'w-11 h-
           <rect x="27" y="27" width="4" height="3" rx="1" fill="#22c55e" />
         </svg>
       );
+    case 'duel_hockey':
+      return (
+        <svg viewBox="0 0 48 48" className={className} aria-hidden="true">
+          <rect x="5" y="10" width="38" height="28" rx="6" fill="#0f172a" stroke="#22d3ee" strokeWidth="2.5" />
+          <line x1="24" y1="10" x2="24" y2="38" stroke="#475569" strokeWidth="1.8" strokeDasharray="3 2" />
+          <circle cx="14" cy="24" r="5.5" fill="#fbbf24" stroke="#fef3c7" strokeWidth="1.5" />
+          <circle cx="34" cy="24" r="5.5" fill="#38bdf8" stroke="#e0f2fe" strokeWidth="1.5" />
+          <circle cx="24" cy="19" r="3" fill="#ffffff" />
+        </svg>
+      );
+    case 'duel_pong':
+      return (
+        <svg viewBox="0 0 48 48" className={className} aria-hidden="true">
+          <rect x="8" y="11" width="5" height="20" rx="2.5" fill="#fbbf24" />
+          <rect x="35" y="17" width="5" height="20" rx="2.5" fill="#a855f7" />
+          <line x1="24" y1="8" x2="24" y2="40" stroke="#64748b" strokeWidth="2" strokeDasharray="4 4" />
+          <circle cx="24" cy="22" r="4" fill="#22d3ee" />
+          <path d="M16 18 L22 21" stroke="#38bdf8" strokeWidth="1.5" strokeLinecap="round" opacity="0.6" />
+        </svg>
+      );
+    case 'duel_tanks':
+      return (
+        <svg viewBox="0 0 48 48" className={className} aria-hidden="true">
+          <rect x="7" y="19" width="12" height="10" rx="2.5" fill="#fbbf24" />
+          <line x1="17" y1="24" x2="23" y2="24" stroke="#fde047" strokeWidth="3" strokeLinecap="round" />
+          <rect x="29" y="19" width="12" height="10" rx="2.5" fill="#f43f5e" />
+          <line x1="31" y1="24" x2="25" y2="24" stroke="#fda4af" strokeWidth="3" strokeLinecap="round" />
+          <circle cx="24" cy="15" r="2.8" fill="#22d3ee" />
+          <circle cx="24" cy="33" r="2.8" fill="#fb923c" />
+        </svg>
+      );
+    case 'coop_collect':
+      return (
+        <svg viewBox="0 0 48 48" className={className} aria-hidden="true">
+          <circle cx="15" cy="30" r="6" fill="#fbbf24" stroke="#ffffff" strokeWidth="1.4" />
+          <circle cx="33" cy="30" r="6" fill="#10b981" stroke="#ffffff" strokeWidth="1.4" />
+          <polygon points="24,8 26.8,14.5 34,15.2 28.5,19.8 30.2,26.8 24,23 17.8,26.8 19.5,19.8 14,15.2 21.2,14.5" fill="#fde047" stroke="#f59e0b" strokeWidth="1.4" />
+        </svg>
+      );
   }
 };

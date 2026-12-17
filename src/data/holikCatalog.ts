@@ -32,6 +32,10 @@ export const ALL_GAME_IDS: readonly HolikGameId[] = [
   'math',
   'clicker',
   'dino',
+  'duel_hockey',
+  'duel_pong',
+  'duel_tanks',
+  'coop_collect',
 ] as const;
 
 export const GAME_SHORT_NAMES_HE: Record<HolikGameId, string> = {
@@ -54,6 +58,10 @@ export const GAME_SHORT_NAMES_HE: Record<HolikGameId, string> = {
   math: 'מרוץ החשבון',
   clicker: 'אימפריית הקליקים',
   dino: 'ריצת החוליק',
+  duel_hockey: 'הוקי אוויר זוגי',
+  duel_pong: 'פינג־פונג לשניים',
+  duel_tanks: 'קרב טנקי החוליק',
+  coop_collect: 'מירוץ האספנים 2P',
 };
 
 const STARTER_COLORS: readonly {
@@ -308,6 +316,10 @@ const ABILITY_TYPES_FOR_GAME: Record<HolikGameId, HolikAbilityType[]> = {
   math: ['bonus_time', 'score_boost', 'klonk_bonus'],
   clicker: ['power_shot', 'score_boost', 'klonk_bonus'],
   dino: ['shield_charge', 'speed_boost', 'score_boost'],
+  duel_hockey: ['speed_boost', 'power_shot', 'klonk_bonus'],
+  duel_pong: ['speed_boost', 'magnet_range', 'klonk_bonus'],
+  duel_tanks: ['power_shot', 'shield_charge', 'speed_boost'],
+  coop_collect: ['speed_boost', 'magnet_range', 'klonk_bonus'],
 };
 
 function formatAbilityLabel(type: HolikAbilityType, val: number): string {

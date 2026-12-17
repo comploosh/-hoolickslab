@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { SHOP_HOLIKS } from '../data/holikCatalog';
 import type { HolikDef, HolikGameId } from '../types/holik';
-import { playTone } from '../utils/audio';
+import { getMuted, playTone, setMuted } from '../utils/audio';
 import { aggregateGameBuffs } from '../utils/holikEconomy';
 import { drawStyledHolik } from '../utils/holikRenderer';
 import {
@@ -15,9 +15,10 @@ import {
   type GridVec,
 } from '../utils/miniGamesLogic';
 import { HolikAvatar } from './HolikAvatar';
+import type { TwoPlayerGameId } from './TwoPlayerGames';
 
 interface MiniArcadeGamesProps {
-  gameId: Exclude<HolikGameId, 'minecraft' | 'portal' | 'catcher' | 'slingshot'>;
+  gameId: Exclude<HolikGameId, 'minecraft' | 'portal' | 'catcher' | 'slingshot' | TwoPlayerGameId>;
   activeHolik: HolikDef;
   onEarnStageKlonks: (clearedLevel: number) => void;
   onRunFinished: (score: number, level: number) => void;
@@ -194,10 +195,10 @@ const MemoryHolikGame: React.FC<{
   const memPct = Math.min(100, Math.round((matchedPairs / totalPairs) * 100));
 
   return (
-    <div className="p-5 rounded-2xl bg-slate-950/90 border border-pink-500/30 space-y-4">
+    <div className="game-arena-shell p-5 rounded-2xl border-pink-500/35 space-y-4">
       <div
         data-testid="game-goal-banner"
-        className="rounded-xl bg-pink-950/35 border border-pink-400/35 px-3.5 py-2 flex flex-col gap-1.5"
+        className="game-goal-strip game-goal-strip-pink rounded-xl px-4 py-2.5 flex flex-col gap-2"
       >
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
           <span className="font-extrabold text-pink-200">
@@ -207,27 +208,27 @@ const MemoryHolikGame: React.FC<{
             {matchedPairs}/{totalPairs} זוגות ({memPct}%)
           </span>
         </div>
-        <div className="w-full h-2 rounded-full bg-slate-900 overflow-hidden">
-          <div className="h-full bg-gradient-to-l from-pink-400 to-amber-400 transition-all" style={{ width: `${memPct}%` }} />
+        <div className="game-progress-track w-full h-2.5 rounded-full overflow-hidden">
+          <div className="game-progress-fill h-full bg-gradient-to-l from-pink-400 to-amber-400 transition-all" style={{ width: `${memPct}%` }} />
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-300">
+      <div className="game-hud-strip rounded-xl px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-300">
         <span>הפכו קלפים ומצאו זוגות תואמים</span>
         <div className="flex items-center gap-3">
-          <span className="font-mono-tech font-bold text-amber-300">
+          <span className="font-mono-tech tabular-nums font-bold text-amber-300">
             שלב {level} · {score} נק׳ · {moves} מהלכים
           </span>
           <button
             type="button"
             onClick={restart}
-            className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold cursor-pointer"
+            className="game-btn-tactile min-h-[34px] px-3 rounded-lg text-slate-200 font-bold cursor-pointer whitespace-nowrap"
           >
             התחל מחדש
           </button>
         </div>
       </div>
-      <div className="grid grid-cols-3 sm:grid-cols-4 gap-3">
+      <div className="grid grid-cols-3 sm:grid-cols-4 gap-3.5">
         {cards.map((c) => {
           const visible = c.flipped || c.matched;
           return (
@@ -235,18 +236,18 @@ const MemoryHolikGame: React.FC<{
               key={c.uid}
               type="button"
               onClick={() => handleCardClick(c.uid)}
-              className={`h-24 rounded-2xl border flex items-center justify-center transition cursor-pointer ${
+              className={`memory-card-tile h-24 sm:h-28 flex items-center justify-center cursor-pointer ${
                 c.matched
-                  ? 'bg-emerald-950/60 border-emerald-400/60'
+                  ? 'memory-card-matched'
                   : visible
-                    ? 'bg-slate-800 border-amber-400'
-                    : 'bg-slate-900 border-slate-700 hover:border-pink-400/50'
+                    ? 'memory-card-revealed'
+                    : 'memory-card-back'
               }`}
             >
               {visible ? (
-                <HolikAvatar holik={c.holik} size={52} />
+                <HolikAvatar holik={c.holik} size={54} />
               ) : (
-                <span className="text-2xl font-extrabold text-pink-300/60">?</span>
+                <span className="text-2xl font-extrabold text-pink-300/70">?</span>
               )}
             </button>
           );
@@ -352,10 +353,10 @@ const WhackHolikGame: React.FC<{
   const whackPct = Math.min(100, Math.round((hitsInStage / Math.max(1, targetHits)) * 100));
 
   return (
-    <div className="relative p-5 rounded-2xl bg-slate-950/90 border border-yellow-500/30 space-y-4">
+    <div className="game-arena-shell relative p-5 rounded-2xl border-amber-500/35 space-y-4">
       <div
         data-testid="game-goal-banner"
-        className="rounded-xl bg-amber-950/35 border border-amber-400/35 px-3.5 py-2 flex flex-col gap-1.5"
+        className="game-goal-strip rounded-xl px-4 py-2.5 flex flex-col gap-2"
       >
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
           <span className="font-extrabold text-amber-200">
@@ -365,26 +366,26 @@ const WhackHolikGame: React.FC<{
             {hitsInStage}/{targetHits} ({whackPct}%)
           </span>
         </div>
-        <div className="w-full h-2 rounded-full bg-slate-900 overflow-hidden">
-          <div className="h-full bg-gradient-to-l from-amber-400 to-emerald-400 transition-all" style={{ width: `${whackPct}%` }} />
+        <div className="game-progress-track w-full h-2.5 rounded-full overflow-hidden">
+          <div className="game-progress-fill h-full bg-gradient-to-l from-amber-400 to-emerald-400 transition-all" style={{ width: `${whackPct}%` }} />
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-300 font-mono-tech">
+      <div className="game-hud-strip rounded-xl px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-300 font-mono-tech">
         <span>הקליקו על החוליק הזהוב והיזהרו מפצצות</span>
         <div className="flex items-center gap-3">
-          <span className="text-amber-300 font-bold">שלב {level} · ניקוד: {score} · ⏱️ {timeLeft} שנ׳</span>
+          <span className="text-amber-300 font-bold tabular-nums">שלב {level} · ניקוד: {score} · ⏱️ {timeLeft} שנ׳</span>
           <button
             type="button"
             onClick={restart}
-            className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold cursor-pointer"
+            className="game-btn-tactile min-h-[34px] px-3 rounded-lg text-slate-200 font-bold cursor-pointer whitespace-nowrap"
           >
             איפוס
           </button>
         </div>
       </div>
 
-      <div className="grid grid-cols-3 gap-3 max-w-md mx-auto">
+      <div className="grid grid-cols-3 gap-3.5 max-w-md mx-auto pt-1">
         {Array.from({ length: 9 }, (_, i) => {
           const isUp = phase === 'PLAYING' && activeSlot.idx === i;
           return (
@@ -392,16 +393,18 @@ const WhackHolikGame: React.FC<{
               key={i}
               type="button"
               onClick={() => handleWhack(i)}
-              className="h-24 rounded-2xl bg-slate-900 border border-slate-700 hover:border-amber-400 flex items-center justify-center transition cursor-pointer"
+              className={`whack-pit-hole h-24 sm:h-28 flex items-center justify-center cursor-pointer ${
+                isUp ? (activeSlot.isBad ? 'whack-pit-hole-bomb' : 'whack-pit-hole-active') : ''
+              }`}
             >
               {isUp ? (
                 activeSlot.isBad ? (
                   <span className="text-3xl" aria-label="פצצת רשת">💣</span>
                 ) : (
-                  <HolikAvatar holik={activeHolik} size={52} />
+                  <HolikAvatar holik={activeHolik} size={54} />
                 )
               ) : (
-                <span className="w-12 h-3 rounded-full bg-slate-800" />
+                <span className="w-12 h-2.5 rounded-full bg-slate-950/90 border border-slate-800/80" />
               )}
             </button>
           );
@@ -409,15 +412,15 @@ const WhackHolikGame: React.FC<{
       </div>
 
       {phase === 'GAME_OVER' && (
-        <div className="rounded-xl bg-slate-900 border border-amber-500/40 p-4 text-center space-y-2">
+        <div className="game-overlay-dialog rounded-xl p-5 text-center space-y-2.5 border-amber-500/40">
           <div className="text-lg font-extrabold text-amber-300">נגמר הזמן!</div>
-          <div className="text-xs text-slate-300 font-mono-tech">
+          <div className="text-xs text-slate-300 font-mono-tech tabular-nums">
             הגעת לשלב {level} · ניקוד סופי: {score}
           </div>
           <button
             type="button"
             onClick={restart}
-            className="px-5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-xs cursor-pointer"
+            className="game-btn-amber px-6 py-2 rounded-xl font-extrabold text-xs cursor-pointer whitespace-nowrap"
           >
             שחק שוב
           </button>
@@ -429,10 +432,10 @@ const WhackHolikGame: React.FC<{
 
 // ---------------- 3. SIMON GLOW ----------------
 const SIMON_PADS = [
-  { id: 0, label: 'אדום', freq: 330, cls: 'bg-rose-500/30 border-rose-400 text-rose-200', litCls: 'bg-rose-500 text-white scale-105' },
-  { id: 1, label: 'כחול', freq: 440, cls: 'bg-sky-500/30 border-sky-400 text-sky-200', litCls: 'bg-sky-500 text-white scale-105' },
-  { id: 2, label: 'זהב', freq: 554, cls: 'bg-amber-500/30 border-amber-400 text-amber-200', litCls: 'bg-amber-400 text-slate-950 scale-105' },
-  { id: 3, label: 'ירוק', freq: 659, cls: 'bg-emerald-500/30 border-emerald-400 text-emerald-200', litCls: 'bg-emerald-500 text-slate-950 scale-105' },
+  { id: 0, label: 'אדום', freq: 330, cls: 'bg-gradient-to-b from-rose-500/35 to-rose-900/45 border-rose-400/70 text-rose-200', litCls: 'simon-pad-lit bg-gradient-to-b from-rose-400 to-rose-600 border-rose-200 text-white' },
+  { id: 1, label: 'כחול', freq: 440, cls: 'bg-gradient-to-b from-sky-500/35 to-sky-900/45 border-sky-400/70 text-sky-200', litCls: 'simon-pad-lit bg-gradient-to-b from-sky-300 to-sky-500 border-sky-100 text-slate-950' },
+  { id: 2, label: 'זהב', freq: 554, cls: 'bg-gradient-to-b from-amber-500/35 to-amber-900/45 border-amber-400/70 text-amber-200', litCls: 'simon-pad-lit bg-gradient-to-b from-amber-300 to-amber-500 border-amber-100 text-slate-950' },
+  { id: 3, label: 'ירוק', freq: 659, cls: 'bg-gradient-to-b from-emerald-500/35 to-emerald-900/45 border-emerald-400/70 text-emerald-200', litCls: 'simon-pad-lit bg-gradient-to-b from-emerald-300 to-emerald-500 border-emerald-100 text-slate-950' },
 ];
 
 const SimonHolikGame: React.FC<{
@@ -530,10 +533,10 @@ const SimonHolikGame: React.FC<{
   const simonPct = Math.min(100, Math.round((userIdx / Math.max(1, seq.length)) * 100));
 
   return (
-    <div className="p-5 rounded-2xl bg-slate-950/90 border border-sky-500/30 space-y-4 text-center">
+    <div className="game-arena-shell p-5 rounded-2xl border-sky-500/35 space-y-4 text-center">
       <div
         data-testid="game-goal-banner"
-        className="rounded-xl bg-sky-950/40 border border-sky-400/35 px-3.5 py-2 flex flex-col gap-1.5 text-right"
+        className="game-goal-strip game-goal-strip-cyan rounded-xl px-4 py-2.5 flex flex-col gap-2 text-right"
       >
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
           <span className="font-extrabold text-sky-200">
@@ -543,29 +546,29 @@ const SimonHolikGame: React.FC<{
             {userIdx}/{seq.length} ({simonPct}%)
           </span>
         </div>
-        <div className="w-full h-2 rounded-full bg-slate-900 overflow-hidden">
+        <div className="game-progress-track w-full h-2.5 rounded-full overflow-hidden">
           <div className="h-full bg-gradient-to-l from-sky-400 to-amber-400 transition-all" style={{ width: `${simonPct}%` }} />
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-300 font-mono-tech">
-        <span>
+      <div className="game-hud-strip rounded-xl px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-300 font-mono-tech">
+        <span className={showing ? 'text-sky-300 font-bold' : 'text-emerald-300 font-bold'}>
           {phase === 'GAME_OVER'
             ? 'טעות ברצף!'
             : showing
               ? 'צפו ברצף...'
               : `התור שלך! (${userIdx}/${seq.length})`}
         </span>
-        <span className="text-amber-300 font-bold">שלב {level} · {score} נק׳</span>
+        <span className="text-amber-300 font-bold tabular-nums">שלב {level} · {score} נק׳</span>
       </div>
-      <div className="grid grid-cols-2 gap-3 max-w-xs mx-auto">
+      <div className="grid grid-cols-2 gap-3.5 max-w-xs mx-auto py-1">
         {SIMON_PADS.map((pad) => (
           <button
             key={pad.id}
             type="button"
             disabled={showing || phase !== 'PLAYING'}
             onClick={() => handlePadClick(pad.id)}
-            className={`h-24 rounded-2xl border-2 font-extrabold text-sm transition cursor-pointer disabled:cursor-default ${
+            className={`simon-crystal-pad h-24 sm:h-28 border-2 font-extrabold text-sm cursor-pointer disabled:cursor-default ${
               litPad === pad.id ? pad.litCls : pad.cls
             }`}
           >
@@ -574,15 +577,15 @@ const SimonHolikGame: React.FC<{
         ))}
       </div>
       {phase === 'GAME_OVER' && (
-        <div className="rounded-xl bg-slate-900 border border-rose-500/40 p-4 space-y-2">
+        <div className="game-overlay-dialog rounded-xl p-5 space-y-2.5 border-rose-500/40">
           <div className="text-base font-extrabold text-rose-300">סיום סיבוב סיימון</div>
-          <div className="text-xs text-slate-300 font-mono-tech">
+          <div className="text-xs text-slate-300 font-mono-tech tabular-nums">
             זכרת רצף עד שלב {level} · ניקוד: {score}
           </div>
           <button
             type="button"
             onClick={restart}
-            className="px-5 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-extrabold text-xs cursor-pointer"
+            className="game-btn-tactile border-sky-400/60 bg-sky-500/20 px-5 py-2 rounded-xl text-sky-200 font-extrabold text-xs cursor-pointer whitespace-nowrap"
           >
             שחק שוב
           </button>
@@ -662,10 +665,10 @@ const MathHolikGame: React.FC<{
   const mathPct = Math.min(100, Math.round((solved / 5) * 100));
 
   return (
-    <div className="p-6 rounded-2xl bg-slate-950/90 border border-lime-500/30 space-y-5 text-center">
+    <div className="game-arena-shell p-5 sm:p-6 rounded-2xl border-lime-500/35 space-y-5 text-center">
       <div
         data-testid="game-goal-banner"
-        className="rounded-xl bg-lime-950/35 border border-lime-400/35 px-3.5 py-2 flex flex-col gap-1.5 text-right"
+        className="game-goal-strip game-goal-strip-lime rounded-xl px-4 py-2.5 flex flex-col gap-2 text-right"
       >
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
           <span className="font-extrabold text-lime-200">
@@ -675,14 +678,14 @@ const MathHolikGame: React.FC<{
             {solved}/5 ({mathPct}%)
           </span>
         </div>
-        <div className="w-full h-2 rounded-full bg-slate-900 overflow-hidden">
+        <div className="game-progress-track w-full h-2.5 rounded-full overflow-hidden">
           <div className="h-full bg-gradient-to-l from-lime-400 to-amber-400 transition-all" style={{ width: `${mathPct}%` }} />
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-300 font-mono-tech">
+      <div className="game-hud-strip rounded-xl px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-300 font-mono-tech">
         <span>בחרו את התשובה הנכונה ({solved}/5)</span>
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-3 tabular-nums">
           <span className="text-rose-300 font-bold">❤️ {lives}/{maxLives}</span>
           <span className="text-amber-300 font-bold">שלב {level} · {score} נק׳</span>
         </div>
@@ -690,16 +693,18 @@ const MathHolikGame: React.FC<{
 
       {phase === 'PLAYING' ? (
         <>
-          <div className="flex items-center justify-center gap-4">
-            <HolikAvatar holik={activeHolik} size={56} />
-            <div dir="ltr" className="text-3xl font-extrabold text-white font-mono-tech bg-slate-900 px-6 py-4 rounded-2xl border border-slate-700">
+          <div className="flex items-center justify-center gap-4 py-1">
+            <div className="game-icon-pedestal p-2 rounded-2xl">
+              <HolikAvatar holik={activeHolik} size={56} />
+            </div>
+            <div dir="ltr" className="math-display-screen text-3xl sm:text-4xl font-extrabold text-white font-mono-tech px-7 py-4 rounded-2xl">
               {q.text}
             </div>
           </div>
 
           {feedback && (
             <div
-              className={`text-xs font-bold ${
+              className={`text-xs font-extrabold ${
                 feedback.ok ? 'text-emerald-300' : 'text-rose-300'
               }`}
             >
@@ -707,13 +712,13 @@ const MathHolikGame: React.FC<{
             </div>
           )}
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 max-w-lg mx-auto">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5 max-w-lg mx-auto">
             {q.opts.map((opt) => (
               <button
                 key={opt}
                 type="button"
                 onClick={() => answer(opt)}
-                className="py-3.5 rounded-xl bg-slate-900 hover:bg-lime-500 hover:text-slate-950 border border-slate-700 text-lg font-extrabold text-white font-mono-tech transition cursor-pointer"
+                className="math-option-key rounded-xl text-lg font-extrabold text-white font-mono-tech cursor-pointer"
               >
                 {opt}
               </button>
@@ -721,15 +726,15 @@ const MathHolikGame: React.FC<{
           </div>
         </>
       ) : (
-        <div className="rounded-xl bg-slate-900 border border-rose-500/40 p-5 space-y-3">
+        <div className="game-overlay-dialog rounded-xl p-5 space-y-3 border-rose-500/40">
           <div className="text-xl font-extrabold text-rose-300">נגמרו החיים!</div>
-          <div className="text-xs text-slate-300 font-mono-tech">
+          <div className="text-xs text-slate-300 font-mono-tech tabular-nums">
             הגעת לשלב {level} · ניקוד סופי: {score}
           </div>
           <button
             type="button"
             onClick={restart}
-            className="px-5 py-2.5 rounded-xl bg-lime-500 hover:bg-lime-400 text-slate-950 font-extrabold text-xs cursor-pointer"
+            className="game-btn-emerald px-6 py-2.5 rounded-xl font-extrabold text-xs cursor-pointer whitespace-nowrap"
           >
             שחק שוב
           </button>
@@ -826,10 +831,10 @@ const ClickerHolikGame: React.FC<{
   const pct = Math.min(100, Math.round((energy / goal) * 100));
 
   return (
-    <div className="p-6 rounded-2xl bg-slate-950/90 border border-amber-500/35 space-y-5 text-center">
+    <div className="game-arena-shell p-5 sm:p-6 rounded-2xl border-amber-500/35 space-y-5 text-center">
       <div
         data-testid="game-goal-banner"
-        className="rounded-xl bg-amber-950/35 border border-amber-400/35 px-3.5 py-2 flex flex-col gap-1.5 text-right"
+        className="game-goal-strip rounded-xl px-4 py-2.5 flex flex-col gap-2 text-right"
       >
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
           <span className="font-extrabold text-amber-200">
@@ -839,14 +844,14 @@ const ClickerHolikGame: React.FC<{
             {energy}/{goal} ({pct}%)
           </span>
         </div>
-        <div className="w-full h-2 rounded-full bg-slate-900 overflow-hidden">
-          <div className="h-full bg-gradient-to-l from-amber-400 to-emerald-400 transition-all" style={{ width: `${pct}%` }} />
+        <div className="game-progress-track w-full h-2.5 rounded-full overflow-hidden">
+          <div className="game-progress-fill h-full bg-gradient-to-l from-amber-400 to-emerald-400 transition-all" style={{ width: `${pct}%` }} />
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-300 font-mono-tech">
+      <div className="game-hud-strip rounded-xl px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-300 font-mono-tech">
         <span>הקליקו על הליבה ושדרגו אוטומציה</span>
-        <span className="text-amber-300 font-bold">
+        <span className="text-amber-300 font-bold tabular-nums">
           שלב {level} · ניקוד {score} · ⚡ {sparks} ניצוצות
         </span>
       </div>
@@ -854,29 +859,29 @@ const ClickerHolikGame: React.FC<{
       <button
         type="button"
         onClick={handleTap}
-        className="mx-auto w-36 h-36 rounded-full bg-slate-900 border-4 border-amber-400/60 hover:scale-105 active:scale-95 transition flex flex-col items-center justify-center gap-1 cursor-pointer shadow-2xl shadow-amber-500/20"
+        className="clicker-core-orb mx-auto w-40 h-40 rounded-full flex flex-col items-center justify-center gap-1 cursor-pointer"
       >
-        <HolikAvatar holik={activeHolik} size={76} />
+        <HolikAvatar holik={activeHolik} size={78} />
         <span className="text-xs font-extrabold text-amber-300">
           +{Math.max(1, Math.round(clickPower * buffs.powerMult))} לחיצה!
         </span>
       </button>
 
       <div className="max-w-md mx-auto space-y-1.5">
-        <div className="w-full h-4 rounded-full bg-slate-900 border border-slate-700 overflow-hidden">
-          <div className="h-full bg-gradient-to-l from-amber-400 to-orange-500 transition-all" style={{ width: `${pct}%` }} />
+        <div className="game-progress-track w-full h-4 rounded-full overflow-hidden">
+          <div className="game-progress-fill h-full bg-gradient-to-l from-amber-400 to-orange-500 transition-all" style={{ width: `${pct}%` }} />
         </div>
-        <div className="text-xs font-mono-tech text-slate-400">
+        <div className="text-xs font-mono-tech tabular-nums text-slate-400">
           {energy} / {goal} ({pct}%) · אוטומטי: +{autoRate}/שנ׳
         </div>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-w-lg mx-auto">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-w-lg mx-auto">
         <button
           type="button"
           disabled={sparks < powerCost}
           onClick={buyPowerUpgrade}
-          className="px-3.5 py-2.5 rounded-xl bg-slate-900 border border-amber-500/35 hover:border-amber-400 disabled:opacity-45 text-xs font-bold text-amber-200 cursor-pointer transition"
+          className="game-btn-tactile px-4 py-2.5 rounded-xl border-amber-500/40 disabled:opacity-45 text-xs font-bold text-amber-200 cursor-pointer"
         >
           ⚡ שדרוג כוח לחיצה (+1) · מחיר: {powerCost}
         </button>
@@ -884,7 +889,7 @@ const ClickerHolikGame: React.FC<{
           type="button"
           disabled={sparks < autoCost}
           onClick={buyAutoUpgrade}
-          className="px-3.5 py-2.5 rounded-xl bg-slate-900 border border-cyan-500/35 hover:border-cyan-400 disabled:opacity-45 text-xs font-bold text-cyan-200 cursor-pointer transition"
+          className="game-btn-tactile px-4 py-2.5 rounded-xl border-cyan-500/40 disabled:opacity-45 text-xs font-bold text-cyan-200 cursor-pointer"
         >
           ⚙️ מחולל טעינה אוטומטית (+1/שנ׳) · מחיר: {autoCost}
         </button>
@@ -959,6 +964,31 @@ const ACTION_GUIDE: Record<CanvasGameId, { title: string; controls: string; goal
   },
 };
 
+interface FxParticle {
+  active: boolean;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  r: number;
+  color: string;
+  alpha: number;
+  decay: number;
+}
+
+interface FxPopup {
+  active: boolean;
+  x: number;
+  y: number;
+  vy: number;
+  text: string;
+  color: string;
+  alpha: number;
+}
+
+const FX_PARTICLE_CAP = 88;
+const FX_POPUP_CAP = 14;
+
 const CanvasActionGame: React.FC<{
   gameId: CanvasGameId;
   activeHolik: HolikDef;
@@ -973,8 +1003,9 @@ const CanvasActionGame: React.FC<{
   const touchDirRef = useRef<{ dx: number; dy: number }>({ dx: 0, dy: 0 });
   const stateRef = useRef<Record<string, any>>({});
 
-  const [phase, setPhase] = useState<'READY' | 'PLAYING' | 'GAME_OVER'>('READY');
-  const phaseRef = useRef<'READY' | 'PLAYING' | 'GAME_OVER'>('READY');
+  const [phase, setPhase] = useState<'READY' | 'PLAYING' | 'PAUSED' | 'GAME_OVER'>('READY');
+  const [mutedUi, setMutedUi] = useState<boolean>(() => getMuted());
+  const phaseRef = useRef<'READY' | 'PLAYING' | 'PAUSED' | 'GAME_OVER'>('READY');
   const [hud, setHud] = useState({
     score: 0,
     level: 1,
@@ -983,6 +1014,69 @@ const CanvasActionGame: React.FC<{
     progressText: '0/5',
     progressPct: 0,
   });
+
+  const fxParticlesRef = useRef<FxParticle[]>(
+    Array.from({ length: FX_PARTICLE_CAP }, () => ({
+      active: false,
+      x: 0,
+      y: 0,
+      vx: 0,
+      vy: 0,
+      r: 3,
+      color: '#fbbf24',
+      alpha: 0,
+      decay: 0.03,
+    }))
+  );
+  const fxParticleCursorRef = useRef(0);
+
+  const fxPopupsRef = useRef<FxPopup[]>(
+    Array.from({ length: FX_POPUP_CAP }, () => ({
+      active: false,
+      x: 0,
+      y: 0,
+      vy: -0.9,
+      text: '',
+      color: '#fbbf24',
+      alpha: 0,
+    }))
+  );
+  const fxPopupCursorRef = useRef(0);
+  const shakeRef = useRef(0);
+
+  const spawnBurst = useCallback((x: number, y: number, color: string, count = 12) => {
+    const pool = fxParticlesRef.current;
+    for (let i = 0; i < count; i++) {
+      const idx = fxParticleCursorRef.current % FX_PARTICLE_CAP;
+      fxParticleCursorRef.current += 1;
+      const ang = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.45;
+      const spd = 1.4 + Math.random() * 3.8;
+      const p = pool[idx];
+      p.active = true;
+      p.x = x;
+      p.y = y;
+      p.vx = Math.cos(ang) * spd;
+      p.vy = Math.sin(ang) * spd;
+      p.r = 2 + Math.random() * 2.8;
+      p.color = color;
+      p.alpha = 1;
+      p.decay = 0.025 + Math.random() * 0.02;
+    }
+  }, []);
+
+  const pushPopup = useCallback((x: number, y: number, text: string, color: string) => {
+    const pool = fxPopupsRef.current;
+    const idx = fxPopupCursorRef.current % FX_POPUP_CAP;
+    fxPopupCursorRef.current += 1;
+    const pop = pool[idx];
+    pop.active = true;
+    pop.x = x;
+    pop.y = y;
+    pop.vy = -0.95;
+    pop.text = text;
+    pop.color = color;
+    pop.alpha = 1;
+  }, []);
 
   const W = 720;
   const H = 420;
@@ -1030,6 +1124,7 @@ const CanvasActionGame: React.FC<{
           vx: 3.7 * (Math.random() > 0.5 ? 1 : -1),
           vy: -4.2,
           bricks,
+          gems: [] as { x: number; y: number; vy: number; color: string }[],
           lives: keepLives ?? 3 + buffs.extraLives,
           shield,
         };
@@ -1300,6 +1395,23 @@ const CanvasActionGame: React.FC<{
         e.preventDefault();
       }
 
+      if (e.code === 'KeyP' || e.code === 'Escape') {
+        if (phaseRef.current === 'PLAYING') {
+          phaseRef.current = 'PAUSED';
+          setPhase('PAUSED');
+        } else if (phaseRef.current === 'PAUSED') {
+          phaseRef.current = 'PLAYING';
+          setPhase('PLAYING');
+        }
+        return;
+      }
+      if (e.code === 'KeyM') {
+        const nextMuted = !getMuted();
+        setMuted(nextMuted);
+        setMutedUi(nextMuted);
+        return;
+      }
+
       if (phaseRef.current === 'READY' && (e.code === 'Space' || e.code === 'Enter')) {
         phaseRef.current = 'PLAYING';
         setPhase('PLAYING');
@@ -1350,15 +1462,39 @@ const CanvasActionGame: React.FC<{
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    canvas.width = W;
-    canvas.height = H;
+    const dpr = Math.min(typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1, 2);
+    canvas.width = Math.round(W * dpr);
+    canvas.height = Math.round(H * dpr);
+
+    const bgCanvas = document.createElement('canvas');
+    bgCanvas.width = W;
+    bgCanvas.height = H;
+    const bgCtx = bgCanvas.getContext('2d');
+    if (bgCtx) {
+      const bg = bgCtx.createLinearGradient(0, 0, 0, H);
+      bg.addColorStop(0, '#030712');
+      bg.addColorStop(1, '#091124');
+      bgCtx.fillStyle = bg;
+      bgCtx.fillRect(0, 0, W, H);
+      bgCtx.strokeStyle = 'rgba(148,163,184,0.06)';
+      bgCtx.lineWidth = 1;
+      bgCtx.beginPath();
+      for (let gx = 0; gx < W; gx += 36) {
+        bgCtx.moveTo(gx, 0);
+        bgCtx.lineTo(gx, H);
+      }
+      bgCtx.stroke();
+    }
 
     let animId = 0;
+    let idleTimerId: number | null = null;
+    let disposed = false;
     let lastTime = performance.now();
     let hudFrames = 0;
 
     const triggerGameOver = (s: Record<string, any>) => {
       if (phaseRef.current === 'GAME_OVER') return;
+      shakeRef.current = 12;
       phaseRef.current = 'GAME_OVER';
       setPhase('GAME_OVER');
       syncHudFromStateRef.current(s);
@@ -1386,6 +1522,7 @@ const CanvasActionGame: React.FC<{
     };
 
     const frame = (now: number) => {
+      if (disposed) return;
       const dtMs = Math.min(40, Math.max(4, now - lastTime));
       const dt = dtMs / 16.667;
       lastTime = now;
@@ -1398,15 +1535,27 @@ const CanvasActionGame: React.FC<{
       const touch = touchDirRef.current;
       const playing = phaseRef.current === 'PLAYING';
 
-      ctx.fillStyle = '#020617';
-      ctx.fillRect(0, 0, W, H);
-      ctx.strokeStyle = 'rgba(148,163,184,0.08)';
-      ctx.lineWidth = 1;
-      for (let gx = 0; gx < W; gx += 36) {
-        ctx.beginPath();
-        ctx.moveTo(gx, 0);
-        ctx.lineTo(gx, H);
-        ctx.stroke();
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.save();
+      if (shakeRef.current > 0) {
+        shakeRef.current = Math.max(0, shakeRef.current - dt);
+        const mag = Math.min(6, shakeRef.current * 0.85);
+        ctx.translate((Math.random() - 0.5) * mag, (Math.random() - 0.5) * mag);
+      }
+
+      if (bgCtx) {
+        ctx.drawImage(bgCanvas, 0, 0, W, H);
+      } else {
+        ctx.fillStyle = '#030712';
+        ctx.fillRect(0, 0, W, H);
+      }
+
+      // Parallax cosmic stars
+      ctx.fillStyle = 'rgba(226, 232, 240, 0.28)';
+      for (let st = 0; st < 26; st++) {
+        const sx = (st * 139 + Math.floor(now * 0.015 * ((st % 3) + 1))) % W;
+        const sy = (st * 73 + 19) % H;
+        ctx.fillRect(sx, sy, st % 3 === 0 ? 2 : 1.2, st % 3 === 0 ? 2 : 1.2);
       }
 
       if (gameId === 'snake') {
@@ -1428,6 +1577,7 @@ const CanvasActionGame: React.FC<{
             if (bodyToCheck.some((c: any) => c.x === nx && c.y === ny)) {
               if (s.shield > 0) {
                 s.shield -= 1;
+                shakeRef.current = 7;
                 playTone(620, 0.1, 'triangle', 0.06);
               } else {
                 triggerGameOver(s);
@@ -1435,8 +1585,11 @@ const CanvasActionGame: React.FC<{
             } else {
               const nextCells = [{ x: nx, y: ny }, ...s.cells];
               if (willEat) {
-                s.score += Math.round(30 * curBuffs.scoreMult);
+                const pts = Math.round(30 * curBuffs.scoreMult);
+                s.score += pts;
                 s.stageProgress += 1;
+                spawnBurst(nx * 24 + 12, ny * 24 + 12, '#fbbf24', 14);
+                pushPopup(nx * 24 + 12, ny * 24, `+${pts}`, '#fde047');
                 onScoreTickRef.current(s.score, s.level);
                 playTone(720, 0.07, 'triangle', 0.05);
                 s.food = pickFreeSnakeFood(30, 17, nextCells);
@@ -1445,6 +1598,7 @@ const CanvasActionGame: React.FC<{
                   s.level += 1;
                   s.stageProgress = 0;
                   s.stageGoal = 4 + s.level;
+                  pushPopup(W / 2, H * 0.35, `שלב ${s.level}! +קלונקים`, '#34d399');
                   onEarnStageKlonksRef.current(cleared);
                 }
               } else {
@@ -1454,9 +1608,15 @@ const CanvasActionGame: React.FC<{
             }
           }
         }
+        const fx = s.food.x * 24 + 12;
+        const fy = s.food.y * 24 + 12;
+        ctx.fillStyle = 'rgba(251, 191, 36, 0.22)';
+        ctx.beginPath();
+        ctx.arc(fx, fy, 13 + Math.sin(now * 0.008) * 3, 0, Math.PI * 2);
+        ctx.fill();
         ctx.fillStyle = '#fbbf24';
         ctx.beginPath();
-        ctx.arc(s.food.x * 24 + 12, s.food.y * 24 + 12, 8, 0, Math.PI * 2);
+        ctx.arc(fx, fy, 8, 0, Math.PI * 2);
         ctx.fill();
         s.cells.forEach((c: any, idx: number) => {
           drawStyledHolik(
@@ -1468,11 +1628,13 @@ const CanvasActionGame: React.FC<{
           );
         });
       } else if (gameId === 'breakout') {
+        const paddleW = 110 + Math.min(44, curBuffs.magnetBonusPx * 0.5);
+        const halfPad = paddleW / 2;
         if (playing) {
-          if (keys.ArrowLeft || keys.KeyA) s.paddleX -= 7.2 * curBuffs.speedMult * dt;
-          if (keys.ArrowRight || keys.KeyD) s.paddleX += 7.2 * curBuffs.speedMult * dt;
+          if (keys.ArrowLeft || keys.KeyA) s.paddleX -= 7.6 * curBuffs.speedMult * dt;
+          if (keys.ArrowRight || keys.KeyD) s.paddleX += 7.6 * curBuffs.speedMult * dt;
           if (ptr.down || ptr.hover) s.paddleX = ptr.x;
-          s.paddleX = Math.max(58, Math.min(W - 58, s.paddleX));
+          s.paddleX = Math.max(halfPad + 4, Math.min(W - halfPad - 4, s.paddleX));
 
           s.ballX += s.vx * dt;
           s.ballY += s.vy * dt;
@@ -1487,13 +1649,15 @@ const CanvasActionGame: React.FC<{
             s.ballY = 10;
             s.vy = Math.abs(s.vy);
           }
-          if (s.vy > 0 && s.ballY > H - 44 && s.ballY < H - 20 && Math.abs(s.ballX - s.paddleX) < 62) {
-            s.vy = -Math.max(3.6, Math.abs(s.vy));
-            s.vx = Math.max(-5.8, Math.min(5.8, ((s.ballX - s.paddleX) / 55) * 5.4));
+          if (s.vy > 0 && s.ballY > H - 44 && s.ballY < H - 18 && Math.abs(s.ballX - s.paddleX) < halfPad + 8) {
+            s.vy = -Math.max(4.0, Math.abs(s.vy));
+            s.vx = Math.max(-6.2, Math.min(6.2, ((s.ballX - s.paddleX) / halfPad) * 5.8));
+            spawnBurst(s.ballX, H - 36, '#38bdf8', 7);
             playTone(540, 0.05, 'sine', 0.05);
           }
           if (s.ballY > H + 15) {
             s.lives -= 1;
+            shakeRef.current = 8;
             if (s.lives <= 0) {
               triggerGameOver(s);
             } else {
@@ -1501,6 +1665,23 @@ const CanvasActionGame: React.FC<{
               s.ballY = H - 64;
               s.vy = -4.2;
               playTone(220, 0.12, 'sawtooth', 0.05);
+            }
+          }
+
+          if (Array.isArray(s.gems)) {
+            for (let gi = s.gems.length - 1; gi >= 0; gi--) {
+              const g = s.gems[gi];
+              g.y += g.vy * dt;
+              if (Math.abs(g.x - s.paddleX) < halfPad + 10 && g.y > H - 44 && g.y < H - 16) {
+                const bonus = Math.round(50 * curBuffs.scoreMult);
+                s.score += bonus;
+                spawnBurst(g.x, g.y, '#fde047', 12);
+                pushPopup(g.x, g.y - 12, `+${bonus}!`, '#fde047');
+                playTone(860, 0.08, 'triangle', 0.06);
+                s.gems.splice(gi, 1);
+                continue;
+              }
+              if (g.y > H + 16) s.gems.splice(gi, 1);
             }
           }
         }
@@ -1511,42 +1692,69 @@ const CanvasActionGame: React.FC<{
           if (
             playing &&
             !hitBrickThisFrame &&
-            s.ballX + 8 > b.x &&
-            s.ballX - 8 < b.x + b.w &&
-            s.ballY + 8 > b.y &&
-            s.ballY - 8 < b.y + b.h
+            s.ballX + 9 > b.x &&
+            s.ballX - 9 < b.x + b.w &&
+            s.ballY + 9 > b.y &&
+            s.ballY - 9 < b.y + b.h
           ) {
             b.alive = false;
             hitBrickThisFrame = true;
-            s.vy *= -1;
-            s.score += Math.round(25 * curBuffs.scoreMult);
+            const overlapX = Math.min(Math.abs(s.ballX - b.x), Math.abs(s.ballX - (b.x + b.w)));
+            const overlapY = Math.min(Math.abs(s.ballY - b.y), Math.abs(s.ballY - (b.y + b.h)));
+            if (overlapX < overlapY) s.vx *= -1;
+            else s.vy *= -1;
+            const pts = Math.round(25 * curBuffs.scoreMult);
+            s.score += pts;
+            spawnBurst(b.x + b.w / 2, b.y + b.h / 2, b.color, 10);
+            if (Math.random() < 0.16 && Array.isArray(s.gems)) {
+              s.gems.push({ x: b.x + b.w / 2, y: b.y + b.h / 2, vy: 2.4, color: '#fde047' });
+            }
             onScoreTickRef.current(s.score, s.level);
             playTone(680, 0.05, 'triangle', 0.05);
           } else {
             aliveCount++;
             ctx.fillStyle = b.color;
-            ctx.fillRect(b.x, b.y, b.w, b.h);
+            ctx.beginPath();
+            ctx.roundRect(b.x, b.y, b.w, b.h, 5);
+            ctx.fill();
+            ctx.fillStyle = 'rgba(255,255,255,0.22)';
+            ctx.fillRect(b.x + 4, b.y + 2, b.w - 8, 3);
+          }
+        }
+        if (Array.isArray(s.gems)) {
+          for (const g of s.gems) {
+            ctx.fillStyle = '#fde047';
+            ctx.beginPath();
+            ctx.arc(g.x, g.y, 7, 0, Math.PI * 2);
+            ctx.fill();
           }
         }
         if (playing && aliveCount === 0) {
           const cleared = s.level;
           onEarnStageKlonksRef.current(cleared);
+          pushPopup(W / 2, H * 0.4, `שלב ${cleared + 1}!`, '#34d399');
           stateRef.current = buildLevelStateRef.current(cleared + 1, s.score, s.shield, s.lives);
         }
         ctx.fillStyle = '#38bdf8';
-        ctx.fillRect(s.paddleX - 55, H - 36, 110, 12);
+        ctx.beginPath();
+        ctx.roundRect(s.paddleX - halfPad, H - 36, paddleW, 13, 6.5);
+        ctx.fill();
         drawStyledHolik(ctx, { x: s.ballX, y: s.ballY, r: 10, vx: s.vx, vy: s.vy }, curHolik, now, true);
       } else if (gameId === 'space') {
         if (playing) {
-          if (keys.ArrowLeft || keys.KeyA) s.shipX -= 6.2 * curBuffs.speedMult * dt;
-          if (keys.ArrowRight || keys.KeyD) s.shipX += 6.2 * curBuffs.speedMult * dt;
+          if (keys.ArrowLeft || keys.KeyA) s.shipX -= 6.4 * curBuffs.speedMult * dt;
+          if (keys.ArrowRight || keys.KeyD) s.shipX += 6.4 * curBuffs.speedMult * dt;
           if (ptr.down || ptr.hover) s.shipX = ptr.x;
           s.shipX = Math.max(30, Math.min(W - 30, s.shipX));
 
           s.cooldownFrames += dt;
           if (s.cooldownFrames >= 14 || (keys.Space && s.cooldownFrames >= 8)) {
             s.cooldownFrames = 0;
-            s.bullets.push({ x: s.shipX, y: H - 46 });
+            if (curBuffs.powerMult > 1.15) {
+              s.bullets.push({ x: s.shipX - 8, y: H - 46 }, { x: s.shipX + 8, y: H - 46 });
+            } else {
+              s.bullets.push({ x: s.shipX, y: H - 46 });
+            }
           }
 
           s.enemyShotFrames += dt;
@@ -1560,11 +1768,13 @@ const CanvasActionGame: React.FC<{
           s.bullets = s.bullets.filter((b: any) => b.y > -12);
           s.enemyBolts = s.enemyBolts.filter((b: any) => b.y < H + 12);
 
-          for (const b of s.bullets) b.y -= 8.4 * dt;
+          for (const b of s.bullets) b.y -= 8.8 * dt;
           for (const eb of s.enemyBolts) {
             eb.y += (3.8 + s.level * 0.25) * dt;
             if (Math.hypot(eb.x - s.shipX, eb.y - (H - 32)) < 18) {
               eb.y = H + 50;
+              shakeRef.current = 9;
+              spawnBurst(s.shipX, H - 32, '#fb7185', 14);
               absorbOrLoseLife(s, now);
             }
           }
@@ -1580,7 +1790,9 @@ const CanvasActionGame: React.FC<{
               if (Math.hypot(b.x - en.x, b.y - en.y) < 18) {
                 en.alive = false;
                 b.y = -100;
-                s.score += Math.round(30 * curBuffs.scoreMult);
+                const pts = Math.round(30 * curBuffs.scoreMult);
+                s.score += pts;
+                spawnBurst(en.x, en.y, '#fb7185', 12);
                 onScoreTickRef.current(s.score, s.level);
                 playTone(620, 0.05, 'triangle', 0.04);
                 break;
@@ -1598,18 +1810,32 @@ const CanvasActionGame: React.FC<{
           } else if (s.enemies.every((en: any) => !en.alive)) {
             const cleared = s.level;
             onEarnStageKlonksRef.current(cleared);
+            pushPopup(W / 2, H * 0.4, `גל ${cleared + 1}!`, '#34d399');
             stateRef.current = buildLevelStateRef.current(cleared + 1, s.score, s.shield, s.lives);
           }
         }
 
         ctx.fillStyle = '#22d3ee';
-        for (const b of s.bullets) ctx.fillRect(b.x - 2, b.y - 8, 4, 12);
+        for (const b of s.bullets) {
+          ctx.beginPath();
+          ctx.roundRect(b.x - 2, b.y - 9, 4, 14, 2);
+          ctx.fill();
+        }
         ctx.fillStyle = '#fb7185';
-        for (const eb of s.enemyBolts) ctx.fillRect(eb.x - 2.5, eb.y - 6, 5, 11);
+        for (const eb of s.enemyBolts) {
+          ctx.beginPath();
+          ctx.roundRect(eb.x - 2.5, eb.y - 6, 5, 11, 2.5);
+          ctx.fill();
+        }
         for (const en of s.enemies) {
           if (!en.alive) continue;
           ctx.fillStyle = '#e11d48';
-          ctx.fillRect(en.x - 13, en.y - 10, 26, 20);
+          ctx.beginPath();
+          ctx.roundRect(en.x - 14, en.y - 10, 28, 20, 5);
+          ctx.fill();
+          ctx.fillStyle = '#fef08a';
+          ctx.fillRect(en.x - 7, en.y - 3, 4, 4);
+          ctx.fillRect(en.x + 3, en.y - 3, 4, 4);
         }
         if (now >= (s.invulnUntil || 0) || Math.floor(now / 90) % 2 === 0) {
           drawStyledHolik(ctx, { x: s.shipX, y: H - 32, r: 15 }, curHolik, now, true);
@@ -1620,6 +1846,7 @@ const CanvasActionGame: React.FC<{
             s.vy = -7.0;
             s.flapReq = false;
             ptr.down = false;
+            spawnBurst(170, s.y + 8, '#38bdf8', 5);
             playTone(540, 0.05, 'sine', 0.04);
           }
           s.vy += 0.35 * dt;
@@ -1635,27 +1862,36 @@ const CanvasActionGame: React.FC<{
               pipe.passed = false;
             }
             if (Math.abs(180 - (pipe.x + 22)) < 28 && Math.abs(s.y - pipe.gapY) > 56) {
+              shakeRef.current = 8;
               if (absorbOrLoseLife(s, now)) break;
             }
             if (!pipe.passed && pipe.x + 44 < 180) {
               pipe.passed = true;
-              s.score += Math.round(40 * curBuffs.scoreMult);
+              const pts = Math.round(40 * curBuffs.scoreMult);
+              s.score += pts;
               s.passedInStage += 1;
+              pushPopup(180, s.y - 22, `+${pts}`, '#34d399');
               onScoreTickRef.current(s.score, s.level);
               if (s.passedInStage >= s.stageGoal) {
                 const cleared = s.level;
                 s.level += 1;
                 s.passedInStage = 0;
                 s.stageGoal = 4 + s.level;
+                pushPopup(W / 2, H * 0.3, `שלב ${s.level}!`, '#fbbf24');
                 onEarnStageKlonksRef.current(cleared);
               }
             }
           }
         }
         for (const pipe of s.pipes) {
-          ctx.fillStyle = '#22c55e';
+          ctx.fillStyle = '#16a34a';
           ctx.fillRect(pipe.x, 0, 44, pipe.gapY - 68);
           ctx.fillRect(pipe.x, pipe.gapY + 68, 44, H - (pipe.gapY + 68));
+          ctx.fillStyle = '#4ade80';
+          ctx.beginPath();
+          ctx.roundRect(pipe.x - 4, pipe.gapY - 82, 52, 14, 4);
+          ctx.roundRect(pipe.x - 4, pipe.gapY + 68, 52, 14, 4);
+          ctx.fill();
         }
         drawStyledHolik(ctx, { x: 180, y: s.y, r: 14, vy: s.vy }, curHolik, now, true);
       } else if (gameId === 'dodge' || gameId === 'survivor') {
@@ -1714,6 +1950,9 @@ const CanvasActionGame: React.FC<{
               }
               if (nearest) {
                 s.beam = { x1: s.px, y1: s.py, x2: nearest.x, y2: nearest.y, ttl: 10 };
+                spawnBurst(nearest.x, nearest.y, '#22d3ee', 10);
+                const pts = Math.round(20 * curBuffs.scoreMult);
+                pushPopup(nearest.x, nearest.y - 10, `+${pts}`, '#67e8f9');
                 // Respawn safely along perimeter well away from player (>=180px)
                 let rx = s.px < W / 2 ? W - 20 : 20;
                 let ry = Math.random() * (H - 40) + 20;
@@ -1722,7 +1961,7 @@ const CanvasActionGame: React.FC<{
                 }
                 nearest.x = rx;
                 nearest.y = ry;
-                s.score += Math.round(20 * curBuffs.scoreMult);
+                s.score += pts;
                 onScoreTickRef.current(s.score, s.level);
                 playTone(760, 0.05, 'triangle', 0.04);
               }
@@ -1736,30 +1975,46 @@ const CanvasActionGame: React.FC<{
 
           if (phaseRef.current === 'PLAYING' && s.timer >= s.stageFrames) {
             const cleared = s.level;
+            spawnBurst(s.px, s.py, '#fde047', 20);
+            pushPopup(W / 2, H / 2 - 20, `שלב ${cleared} הושלם!`, '#fde047');
             onEarnStageKlonksRef.current(cleared);
             stateRef.current = buildLevelStateRef.current(cleared + 1, s.score + 50, s.shield, s.lives);
           }
         }
 
         if (s.beam) {
-          ctx.strokeStyle = '#22d3ee';
-          ctx.lineWidth = 3;
+          ctx.save();
+          ctx.strokeStyle = 'rgba(34, 211, 238, 0.4)';
+          ctx.lineWidth = 8;
           ctx.beginPath();
           ctx.moveTo(s.beam.x1, s.beam.y1);
           ctx.lineTo(s.beam.x2, s.beam.y2);
           ctx.stroke();
+          ctx.strokeStyle = '#67e8f9';
+          ctx.lineWidth = 3;
+          ctx.stroke();
+          ctx.restore();
         }
         for (const f of s.foes) {
-          ctx.fillStyle = f.dash ? '#f97316' : '#e11d48';
+          const grad = ctx.createRadialGradient(f.x - 3, f.y - 3, 2, f.x, f.y, 12);
+          grad.addColorStop(0, f.dash ? '#fdba74' : '#fda4af');
+          grad.addColorStop(1, f.dash ? '#ea580c' : '#be123c');
+          ctx.fillStyle = grad;
           ctx.beginPath();
-          ctx.arc(f.x, f.y, 11, 0, Math.PI * 2);
+          ctx.arc(f.x, f.y, 11.5, 0, Math.PI * 2);
           ctx.fill();
         }
         if (now >= (s.invulnUntil || 0) || Math.floor(now / 90) % 2 === 0) {
           drawStyledHolik(ctx, { x: s.px, y: s.py, r: 14 }, curHolik, now, true);
         }
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+        ctx.beginPath();
+        ctx.roundRect(16, 10, W - 32, 7, 4);
+        ctx.fill();
         ctx.fillStyle = '#22d3ee';
-        ctx.fillRect(16, 10, ((W - 32) * Math.min(s.timer, s.stageFrames)) / s.stageFrames, 5);
+        ctx.beginPath();
+        ctx.roundRect(16, 10, Math.max(8, ((W - 32) * Math.min(s.timer, s.stageFrames)) / s.stageFrames), 7, 4);
+        ctx.fill();
       } else if (gameId === 'platformer') {
         if (playing) {
           if (keys.ArrowLeft || keys.KeyA || touch.dx < 0) s.vx = -4.6 * curBuffs.speedMult;
@@ -1783,6 +2038,8 @@ const CanvasActionGame: React.FC<{
               ) {
                 s.py = pl.y - 12;
                 s.vy = pl.spring ? -12.2 : -9.4;
+                spawnBurst(s.px, pl.y, pl.spring ? '#fde047' : '#2dd4bf', pl.spring ? 12 : 6);
+                if (pl.spring) pushPopup(s.px, pl.y - 12, 'ספרינג!', '#fde047');
                 playTone(pl.spring ? 740 : 580, 0.05, 'triangle', 0.04);
                 break;
               }
@@ -1790,7 +2047,10 @@ const CanvasActionGame: React.FC<{
           }
           if (s.py <= 26) {
             const cleared = s.level;
-            s.score += Math.round(120 * curBuffs.scoreMult);
+            const pts = Math.round(120 * curBuffs.scoreMult);
+            s.score += pts;
+            spawnBurst(s.px, 26, '#fbbf24', 18);
+            pushPopup(s.px, 42, `+${pts} שלב!`, '#fde047');
             onScoreTickRef.current(s.score, cleared);
             onEarnStageKlonksRef.current(cleared);
             stateRef.current = buildLevelStateRef.current(cleared + 1, s.score, s.shield, s.lives);
@@ -1818,8 +2078,14 @@ const CanvasActionGame: React.FC<{
         ctx.fillText('★ שער הניצחון ★', W / 2, 18);
 
         for (const pl of s.plats) {
-          ctx.fillStyle = pl.spring ? '#fbbf24' : '#14b8a6';
-          ctx.fillRect(pl.x, pl.y, pl.w, 10);
+          ctx.fillStyle = pl.spring ? '#f59e0b' : '#0f766e';
+          ctx.beginPath();
+          ctx.roundRect(pl.x, pl.y, pl.w, 11, 5);
+          ctx.fill();
+          ctx.fillStyle = pl.spring ? '#fde047' : '#2dd4bf';
+          ctx.beginPath();
+          ctx.roundRect(pl.x, pl.y, pl.w, 5, [5, 5, 0, 0]);
+          ctx.fill();
         }
         drawStyledHolik(ctx, { x: s.px, y: s.py, r: 13 }, curHolik, now, true);
       } else if (gameId === 'maze') {
@@ -1863,18 +2129,27 @@ const CanvasActionGame: React.FC<{
 
           if (Math.hypot(s.px - s.goalX, s.py - s.goalY) < Math.min(cellW, cellH) * 0.45) {
             const cleared = s.level;
-            s.score += Math.round(110 * curBuffs.scoreMult);
+            const pts = Math.round(110 * curBuffs.scoreMult);
+            s.score += pts;
+            spawnBurst(s.goalX, s.goalY, '#4ade80', 18);
+            pushPopup(s.goalX, s.goalY - 12, `+${pts}`, '#86efac');
             onScoreTickRef.current(s.score, cleared);
             onEarnStageKlonksRef.current(cleared);
             stateRef.current = buildLevelStateRef.current(cleared + 1, s.score, s.shield, s.lives);
           }
         }
 
-        ctx.fillStyle = '#7c3aed';
         for (let row = 0; row < maze.rows; row++) {
           for (let col = 0; col < maze.cols; col++) {
             if (maze.walls[row][col] === 1) {
-              ctx.fillRect(20 + col * cellW, 20 + row * cellH, Math.ceil(cellW), Math.ceil(cellH));
+              const wx = 20 + col * cellW;
+              const wy = 20 + row * cellH;
+              ctx.fillStyle = '#6d28d9';
+              ctx.beginPath();
+              ctx.roundRect(wx + 0.5, wy + 0.5, Math.ceil(cellW) - 1, Math.ceil(cellH) - 1, 4);
+              ctx.fill();
+              ctx.fillStyle = 'rgba(167, 139, 250, 0.25)';
+              ctx.fillRect(wx + 2, wy + 2, Math.max(2, cellW - 4), 3);
             }
           }
         }
@@ -1909,6 +2184,8 @@ const CanvasActionGame: React.FC<{
             const top = s.stack[s.stack.length - 1];
             const slice = computeTowerSlice(top.x, top.w, s.mover.x, s.mover.w, 16);
             if (!slice.hit) {
+              shakeRef.current = 10;
+              spawnBurst(s.mover.x + s.mover.w / 2, top.y - 26, '#f43f5e', 16);
               triggerGameOver(s);
             } else {
               const nextY = top.y - 26;
@@ -1916,8 +2193,10 @@ const CanvasActionGame: React.FC<{
               s.mover.w = slice.w;
               s.mover.x = slice.x > W / 2 ? 24 : W - slice.w - 24;
               s.perfectStreak = slice.perfect ? s.perfectStreak + 1 : 0;
-              const pts = Math.round((slice.perfect ? 55 : 35) * curBuffs.scoreMult);
+              const pts = Math.round((slice.perfect ? 55 + s.perfectStreak * 10 : 35) * curBuffs.scoreMult);
               s.score += pts;
+              spawnBurst(slice.x + slice.w / 2, nextY, slice.perfect ? '#fde047' : '#38bdf8', slice.perfect ? 16 : 9);
+              pushPopup(slice.x + slice.w / 2, nextY - 8, slice.perfect ? `מושלם! +${pts}` : `+${pts}`, slice.perfect ? '#fde047' : '#7dd3fc');
               onScoreTickRef.current(s.score, s.level);
               playTone(slice.perfect ? 780 : 540 + s.stack.length * 28, 0.07, 'triangle', 0.05);
               if (s.stack.length >= 9) {
@@ -1928,14 +2207,31 @@ const CanvasActionGame: React.FC<{
             }
           }
         }
+        const topY = s.stack[s.stack.length - 1].y;
+        const camOffset = Math.max(0, 120 - topY);
+        ctx.save();
+        ctx.translate(0, camOffset);
         s.stack.forEach((b: any, idx: number) => {
-          ctx.fillStyle = idx % 2 === 0 ? '#f97316' : '#fbbf24';
-          ctx.fillRect(b.x, b.y, b.w, 22);
+          ctx.fillStyle = idx % 2 === 0 ? '#ea580c' : '#d97706';
+          ctx.beginPath();
+          ctx.roundRect(b.x, b.y, b.w, 22, 5);
+          ctx.fill();
+          ctx.fillStyle = idx % 2 === 0 ? '#fb923c' : '#fbbf24';
+          ctx.beginPath();
+          ctx.roundRect(b.x + 2, b.y + 2, Math.max(4, b.w - 4), 7, 3);
+          ctx.fill();
         });
-        const moverY = s.stack[s.stack.length - 1].y - 28;
+        const moverY = topY - 28;
+        ctx.fillStyle = '#0284c7';
+        ctx.beginPath();
+        ctx.roundRect(s.mover.x, moverY, s.mover.w, 22, 5);
+        ctx.fill();
         ctx.fillStyle = '#38bdf8';
-        ctx.fillRect(s.mover.x, moverY, s.mover.w, 22);
+        ctx.beginPath();
+        ctx.roundRect(s.mover.x + 2, moverY + 2, Math.max(4, s.mover.w - 4), 7, 3);
+        ctx.fill();
         drawStyledHolik(ctx, { x: s.mover.x + s.mover.w / 2, y: moverY - 14, r: 12 }, curHolik, now, true);
+        ctx.restore();
       } else {
         // dino
         if (playing) {
@@ -1944,6 +2240,7 @@ const CanvasActionGame: React.FC<{
             s.vy = -10.5;
             s.jumpReq = false;
             ptr.down = false;
+            spawnBurst(110, H - 42, '#fbbf24', 6);
             playTone(520, 0.06, 'triangle', 0.04);
           }
           s.vy += 0.48 * dt;
@@ -1970,41 +2267,99 @@ const CanvasActionGame: React.FC<{
             }
             if (!obs.passed && obs.x + obs.w < 110) {
               obs.passed = true;
-              s.score += Math.round(35 * curBuffs.scoreMult);
+              const pts = Math.round(35 * curBuffs.scoreMult);
+              s.score += pts;
               s.passedInStage += 1;
+              pushPopup(110, s.y - 24, `+${pts}`, '#fde047');
               onScoreTickRef.current(s.score, s.level);
               if (s.passedInStage >= s.stageGoal) {
                 const cleared = s.level;
                 s.level += 1;
                 s.passedInStage = 0;
                 s.stageGoal = 4 + s.level;
+                spawnBurst(110, s.y, '#4ade80', 16);
+                pushPopup(W / 2, H / 2 - 20, `שלב ${cleared} הושלם!`, '#4ade80');
                 onEarnStageKlonksRef.current(cleared);
               }
             }
           }
         }
-        ctx.fillStyle = '#f59e0b';
+        ctx.fillStyle = '#d97706';
         ctx.fillRect(0, H - 40, W, 6);
+        ctx.fillStyle = 'rgba(251, 191, 36, 0.3)';
+        ctx.fillRect(0, H - 34, W, 34);
         for (const obs of s.obstacles) {
           const obsY = obs.flying ? H - 92 : H - 40 - obs.h;
-          ctx.fillStyle = obs.flying ? '#a855f7' : '#22c55e';
-          ctx.fillRect(obs.x, obsY, obs.w, obs.h);
+          ctx.fillStyle = obs.flying ? '#9333ea' : '#16a34a';
+          ctx.beginPath();
+          ctx.roundRect(obs.x, obsY, obs.w, obs.h, 6);
+          ctx.fill();
+          ctx.fillStyle = obs.flying ? '#c084fc' : '#4ade80';
+          ctx.beginPath();
+          ctx.roundRect(obs.x + 2, obsY + 2, Math.max(4, obs.w - 4), 6, 3);
+          ctx.fill();
         }
         const drawR = s.ducking && s.y >= H - 62 ? 11 : 15;
         drawStyledHolik(ctx, { x: 110, y: s.y + (15 - drawR), r: drawR }, curHolik, now, true);
       }
 
+      // Draw Pooled FX Particles & Floating Score Popups
+      for (const p of fxParticlesRef.current) {
+        if (!p.active) continue;
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.alpha -= p.decay * dt;
+        if (p.alpha <= 0) {
+          p.active = false;
+          continue;
+        }
+        ctx.globalAlpha = p.alpha;
+        ctx.fillStyle = p.color;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+
+      for (const pop of fxPopupsRef.current) {
+        if (!pop.active) continue;
+        pop.y += pop.vy * dt;
+        pop.alpha -= 0.02 * dt;
+        if (pop.alpha <= 0) {
+          pop.active = false;
+          continue;
+        }
+        ctx.globalAlpha = pop.alpha;
+        ctx.fillStyle = pop.color;
+        ctx.font = 'bold 14px "Heebo", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(pop.text, pop.x, pop.y);
+      }
+      ctx.globalAlpha = 1;
+
+      ctx.restore();
+
       hudFrames++;
-      if (hudFrames % 10 === 0 && phaseRef.current === 'PLAYING') {
+      if (hudFrames % 10 === 0 && playing) {
         syncHudFromStateRef.current(stateRef.current);
       }
 
-      animId = requestAnimationFrame(frame);
+      if (playing) {
+        animId = requestAnimationFrame(frame);
+      } else {
+        idleTimerId = window.setTimeout(() => {
+          if (!disposed) animId = requestAnimationFrame(frame);
+        }, 140);
+      }
     };
 
     animId = requestAnimationFrame(frame);
-    return () => cancelAnimationFrame(animId);
-  }, [gameId]);
+    return () => {
+      disposed = true;
+      cancelAnimationFrame(animId);
+      if (idleTimerId !== null) window.clearTimeout(idleTimerId);
+    };
+  }, [gameId, pushPopup, spawnBurst]);
 
   const guide = ACTION_GUIDE[gameId];
   const needsDpad = gameId === 'snake' || gameId === 'maze';
@@ -2022,7 +2377,7 @@ const CanvasActionGame: React.FC<{
       {/* Explicit Stage Goal Banner */}
       <div
         data-testid="game-goal-banner"
-        className="rounded-xl bg-slate-900/95 border border-sky-400/35 px-4 py-2 flex flex-col gap-1.5"
+        className="game-goal-strip game-goal-strip-cyan rounded-xl px-4 py-2.5 flex flex-col gap-2"
       >
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
           <span className="font-extrabold text-sky-200">
@@ -2032,35 +2387,66 @@ const CanvasActionGame: React.FC<{
             התקדמות: {hud.progressText}
           </span>
         </div>
-        <div className="w-full h-2 rounded-full bg-slate-800 overflow-hidden">
+        <div className="game-progress-track w-full h-2.5 rounded-full overflow-hidden">
           <div
-            className="h-full bg-gradient-to-l from-sky-400 via-amber-400 to-emerald-400 transition-all"
+            className="game-progress-fill h-full bg-gradient-to-l from-sky-400 via-amber-400 to-emerald-400 transition-all"
             style={{ width: `${Math.min(100, Math.max(0, hud.progressPct))}%` }}
           />
         </div>
       </div>
 
       {/* Live Canvas Action HUD */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 rounded-2xl bg-slate-900/90 border border-slate-700/70 text-xs font-mono-tech">
+      <div className="game-hud-strip rounded-2xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs font-mono-tech">
         <div className="flex flex-wrap items-center gap-3">
           <span className="font-extrabold text-white">{guide.title}</span>
+          <span className="text-slate-600" aria-hidden="true">·</span>
           <span className="text-sky-300 font-bold">שלב {hud.level}</span>
-          <span className="text-amber-300 font-bold">ניקוד: {hud.score}</span>
-          <span className="text-slate-300">יעד: {hud.progressText}</span>
-          {hud.lives > 1 && <span className="text-rose-300 font-bold">❤️ {hud.lives}</span>}
-          {hud.shield > 0 && <span className="text-cyan-300 font-bold">🛡️ {hud.shield}</span>}
+          <span className="text-slate-600" aria-hidden="true">·</span>
+          <span className="text-amber-300 font-bold tabular-nums">ניקוד: {hud.score}</span>
+          <span className="text-slate-600" aria-hidden="true">·</span>
+          <span className="text-slate-300 tabular-nums">יעד: {hud.progressText}</span>
+          {hud.lives > 1 && <span className="text-rose-300 font-bold">· ❤️ {hud.lives}</span>}
+          {hud.shield > 0 && <span className="text-cyan-300 font-bold">· 🛡️ {hud.shield}</span>}
         </div>
-        <button
-          type="button"
-          onClick={() => resetAndStart('PLAYING')}
-          className="px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold cursor-pointer transition"
-        >
-          התחל מחדש
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              const nextMuted = !getMuted();
+              setMuted(nextMuted);
+              setMutedUi(nextMuted);
+            }}
+            aria-label={mutedUi ? 'הפעל צלילים' : 'השתק צלילים'}
+            className="game-btn-tactile min-h-[36px] min-w-[38px] px-2.5 rounded-xl text-slate-200 font-bold cursor-pointer"
+          >
+            {mutedUi ? '🔇' : '🔊'}
+          </button>
+          {(phase === 'PLAYING' || phase === 'PAUSED') && (
+            <button
+              type="button"
+              data-testid={`btn-pause-${gameId}`}
+              onClick={() => {
+                const next = phase === 'PAUSED' ? 'PLAYING' : 'PAUSED';
+                phaseRef.current = next;
+                setPhase(next);
+              }}
+              className="game-btn-tactile min-h-[36px] px-3.5 rounded-xl text-white font-bold cursor-pointer whitespace-nowrap"
+            >
+              {phase === 'PAUSED' ? 'המשך ▶' : 'השהה ⏸'}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => resetAndStart('PLAYING')}
+            className="game-btn-tactile min-h-[36px] px-3.5 rounded-xl border-amber-500/40 text-amber-300 font-bold cursor-pointer whitespace-nowrap"
+          >
+            התחל מחדש
+          </button>
+        </div>
       </div>
 
       {/* Canvas Container */}
-      <div className="relative rounded-2xl overflow-hidden border border-slate-700/70 bg-slate-950 shadow-2xl">
+      <div className="game-canvas-bezel relative rounded-2xl overflow-hidden">
         <canvas
           ref={canvasRef}
           data-testid={`canvas-game-${gameId}`}
@@ -2100,59 +2486,94 @@ const CanvasActionGame: React.FC<{
             pointerRef.current.down = false;
             pointerRef.current.hover = false;
           }}
-          className="w-full aspect-[12/7] min-h-[210px] max-h-[430px] block touch-none cursor-crosshair"
+          className="w-full aspect-[12/7] min-h-[268px] sm:min-h-[300px] max-h-[430px] block touch-none cursor-crosshair"
         />
 
         {/* READY Overlay (solid dark scrim, no backdrop-blur) */}
         {phase === 'READY' && (
-          <div className="absolute inset-0 bg-slate-950/88 flex flex-col items-center justify-center p-6 text-center gap-3">
-            <h4 className="text-2xl font-extrabold text-white">{guide.title}</h4>
-            <p className="text-xs sm:text-sm text-amber-300 font-bold">{guide.goal}</p>
-            <p className="text-xs text-slate-300 max-w-md">{guide.controls}</p>
-            <button
-              type="button"
-              data-testid={`btn-start-${gameId}`}
-              onClick={() => {
-                phaseRef.current = 'PLAYING';
-                setPhase('PLAYING');
-              }}
-              className="mt-1 px-7 py-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-sm cursor-pointer shadow-lg transition"
-            >
-              התחל משחק
-            </button>
+          <div className="game-overlay-backdrop absolute inset-0 flex flex-col items-center justify-center p-3.5 sm:p-5 text-center">
+            <div className="game-overlay-dialog w-full max-w-md rounded-2xl p-4 sm:p-6 space-y-2.5 sm:space-y-3.5">
+              <h4 className="text-xl sm:text-2xl font-extrabold text-white">{guide.title}</h4>
+              <p className="text-xs sm:text-sm text-amber-300 font-bold">{guide.goal}</p>
+              <p className="text-xs text-slate-300 border-y border-slate-800 py-2 sm:py-2.5">{guide.controls}</p>
+              <button
+                type="button"
+                data-start="true"
+                data-testid={`btn-start-${gameId}`}
+                onClick={() => {
+                  phaseRef.current = 'PLAYING';
+                  setPhase('PLAYING');
+                }}
+                className="game-btn-amber mt-1 px-7 py-2.5 rounded-xl font-extrabold text-sm cursor-pointer whitespace-nowrap"
+              >
+                התחל משחק
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* PAUSED Overlay */}
+        {phase === 'PAUSED' && (
+          <div className="game-overlay-backdrop absolute inset-0 flex flex-col items-center justify-center p-3.5 sm:p-5 text-center">
+            <div className="game-overlay-dialog w-full max-w-sm rounded-2xl p-4 sm:p-6 space-y-3.5 sm:space-y-4 border-sky-400/35">
+              <div className="text-xl sm:text-2xl font-extrabold text-sky-300">המשחק מושהה</div>
+              <p className="text-xs text-slate-300">לחצו P או על המשך כדי להמשיך</p>
+              <div className="flex flex-wrap items-center justify-center gap-2.5 sm:gap-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    phaseRef.current = 'PLAYING';
+                    setPhase('PLAYING');
+                  }}
+                  className="game-btn-emerald px-5 sm:px-6 py-2.5 rounded-xl font-extrabold text-sm cursor-pointer whitespace-nowrap"
+                >
+                  המשך משחק ▶
+                </button>
+                <button
+                  type="button"
+                  onClick={() => resetAndStart('PLAYING')}
+                  className="game-btn-tactile px-4 sm:px-5 py-2.5 rounded-xl text-white font-bold text-sm cursor-pointer whitespace-nowrap"
+                >
+                  התחל מחדש 🔄
+                </button>
+              </div>
+            </div>
           </div>
         )}
 
         {/* GAME OVER Overlay (solid dark scrim, no backdrop-blur) */}
         {phase === 'GAME_OVER' && (
-          <div className="absolute inset-0 bg-slate-950/92 flex flex-col items-center justify-center p-6 text-center gap-3">
-            <div className="text-2xl font-extrabold text-rose-400">המשחק הסתיים</div>
-            <div className="text-sm text-slate-200 font-mono-tech">
-              הגעת לשלב <strong className="text-sky-300">{hud.level}</strong> · ניקוד:{' '}
-              <strong className="text-amber-300">{hud.score}</strong>
+          <div className="game-overlay-backdrop absolute inset-0 flex flex-col items-center justify-center p-3.5 sm:p-5 text-center">
+            <div className="game-overlay-dialog w-full max-w-sm rounded-2xl p-4 sm:p-6 space-y-3.5 sm:space-y-4 border-rose-500/40">
+              <div className="text-xl sm:text-2xl font-extrabold text-rose-400">המשחק הסתיים</div>
+              <div className="text-sm text-slate-200 font-mono-tech tabular-nums">
+                הגעת לשלב <strong className="text-sky-300">{hud.level}</strong> · ניקוד:{' '}
+                <strong className="text-amber-300">{hud.score}</strong>
+              </div>
+              <button
+                type="button"
+                data-start="true"
+                data-testid={`btn-retry-${gameId}`}
+                onClick={() => resetAndStart('PLAYING')}
+                className="game-btn-emerald mt-1 px-6 py-2.5 rounded-xl font-extrabold text-sm cursor-pointer whitespace-nowrap"
+              >
+                שחק שוב
+              </button>
             </div>
-            <button
-              type="button"
-              data-testid={`btn-retry-${gameId}`}
-              onClick={() => resetAndStart('PLAYING')}
-              className="mt-1 px-6 py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-sm cursor-pointer shadow-lg transition"
-            >
-              שחק שוב
-            </button>
           </div>
         )}
       </div>
 
       {/* Touch/Mobile Controls for directional / duck games */}
       {needsDpad && (
-        <div dir="ltr" className="flex items-center justify-center gap-2 select-none">
+        <div dir="ltr" className="flex items-center justify-center gap-2.5 select-none">
           <button
             type="button"
             onPointerDown={() => setSnakeOrMazeTouch(-1, 0)}
             onPointerUp={() => (touchDirRef.current = { dx: 0, dy: 0 })}
             onPointerLeave={() => (touchDirRef.current = { dx: 0, dy: 0 })}
             onPointerCancel={() => (touchDirRef.current = { dx: 0, dy: 0 })}
-            className="min-w-[46px] min-h-[40px] rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-sm cursor-pointer"
+            className="game-btn-tactile min-w-[48px] min-h-[44px] rounded-xl text-white font-bold text-sm cursor-pointer"
             aria-label="שמאלה"
           >
             ◀
@@ -2163,7 +2584,7 @@ const CanvasActionGame: React.FC<{
             onPointerUp={() => (touchDirRef.current = { dx: 0, dy: 0 })}
             onPointerLeave={() => (touchDirRef.current = { dx: 0, dy: 0 })}
             onPointerCancel={() => (touchDirRef.current = { dx: 0, dy: 0 })}
-            className="min-w-[46px] min-h-[40px] rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-sm cursor-pointer"
+            className="game-btn-tactile min-w-[48px] min-h-[44px] rounded-xl text-white font-bold text-sm cursor-pointer"
             aria-label="למעלה"
           >
             ▲
@@ -2174,7 +2595,7 @@ const CanvasActionGame: React.FC<{
             onPointerUp={() => (touchDirRef.current = { dx: 0, dy: 0 })}
             onPointerLeave={() => (touchDirRef.current = { dx: 0, dy: 0 })}
             onPointerCancel={() => (touchDirRef.current = { dx: 0, dy: 0 })}
-            className="min-w-[46px] min-h-[40px] rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-sm cursor-pointer"
+            className="game-btn-tactile min-w-[48px] min-h-[44px] rounded-xl text-white font-bold text-sm cursor-pointer"
             aria-label="למטה"
           >
             ▼
@@ -2185,7 +2606,7 @@ const CanvasActionGame: React.FC<{
             onPointerUp={() => (touchDirRef.current = { dx: 0, dy: 0 })}
             onPointerLeave={() => (touchDirRef.current = { dx: 0, dy: 0 })}
             onPointerCancel={() => (touchDirRef.current = { dx: 0, dy: 0 })}
-            className="min-w-[46px] min-h-[40px] rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-sm cursor-pointer"
+            className="game-btn-tactile min-w-[48px] min-h-[44px] rounded-xl text-white font-bold text-sm cursor-pointer"
             aria-label="ימינה"
           >
             ▶
@@ -2200,7 +2621,7 @@ const CanvasActionGame: React.FC<{
             onPointerDown={() => {
               stateRef.current.jumpReq = true;
             }}
-            className="px-5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-xs cursor-pointer"
+            className="game-btn-amber px-6 py-2 rounded-xl font-extrabold text-xs cursor-pointer whitespace-nowrap"
           >
             קפוץ ⬆
           </button>
@@ -2210,7 +2631,7 @@ const CanvasActionGame: React.FC<{
             onPointerUp={() => (touchDirRef.current.dy = 0)}
             onPointerLeave={() => (touchDirRef.current.dy = 0)}
             onPointerCancel={() => (touchDirRef.current.dy = 0)}
-            className="px-5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs cursor-pointer"
+            className="game-btn-tactile px-6 py-2 rounded-xl text-white font-bold text-xs cursor-pointer whitespace-nowrap"
           >
             התכופף ⬇
           </button>

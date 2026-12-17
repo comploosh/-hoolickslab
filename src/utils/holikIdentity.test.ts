@@ -43,6 +43,7 @@ import {
   MAIN_15_GAMES,
   recordLeaderboardRun,
   sanitizeLeaderboard,
+  TWO_PLAYER_GAMES,
 } from './holikGames';
 import { ACADEMIC_ARTICLES } from '../data/articles';
 import { verifyAdminPassword, verifyTwoAdminPasswords } from './adminVerify';
@@ -322,7 +323,8 @@ test('advanceParticleTrail bounds point history and retracts cleanly when partic
 test('holikGames leaderboard tracks personal bests, sorts top 5, and sanitizes corrupted storage', () => {
   assert.equal(MAIN_15_GAMES.length, 15);
   assert.equal(EXTRA_4_GAMES.length, 4);
-  assert.equal(GAME_CATALOG.length, 19);
+  assert.equal(TWO_PLAYER_GAMES.length, 4);
+  assert.equal(GAME_CATALOG.length, 23);
   let board = createEmptyLeaderboard();
   const r1 = recordLeaderboardRun(board, 'catcher', 120, 1, '08.12');
   assert.equal(r1.isNewRecord, true);

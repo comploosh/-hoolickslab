@@ -339,6 +339,640 @@
   transform: translateY(0) scale(0.985);
 }
 
+/* ================= GAMES ARCADE STUDIO VISUAL SYSTEM ================= */
+.games-hub-stage {
+  position: relative;
+  border-radius: 1.5rem;
+  padding: 0.25rem;
+  background-image:
+    radial-gradient(ellipse 75% 42% at 50% 0%, rgba(245, 158, 11, 0.07), transparent 65%),
+    radial-gradient(ellipse 65% 45% at 85% 20%, rgba(34, 211, 238, 0.06), transparent 60%);
+}
+
+.game-command-bar {
+  background: linear-gradient(180deg, rgba(22, 33, 59, 0.96) 0%, rgba(11, 17, 34, 0.97) 100%);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.1),
+    inset 0 -1px 0 rgba(2, 6, 23, 0.55),
+    0 16px 36px -16px rgba(2, 6, 23, 0.85);
+}
+
+.game-segmented-rail {
+  background: rgba(5, 10, 23, 0.9);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  box-shadow: inset 0 2px 5px rgba(2, 6, 23, 0.78);
+}
+
+.game-icon-pedestal {
+  position: relative;
+  border-radius: 1rem;
+  background: radial-gradient(circle at 50% 35%, rgba(30, 41, 59, 0.92), rgba(6, 10, 24, 0.96));
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  box-shadow:
+    inset 0 2px 8px rgba(2, 6, 23, 0.85),
+    0 1px 0 rgba(255, 255, 255, 0.06);
+  transition:
+    border-color 180ms ease,
+    box-shadow 180ms ease,
+    transform 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.group:hover .game-icon-pedestal {
+  border-color: rgba(251, 191, 36, 0.42);
+  box-shadow:
+    inset 0 2px 8px rgba(2, 6, 23, 0.75),
+    0 0 18px -4px rgba(245, 158, 11, 0.25);
+}
+
+.game-icon-pedestal-cyan {
+  border-color: rgba(34, 211, 238, 0.26);
+  background: radial-gradient(circle at 50% 35%, rgba(12, 42, 66, 0.85), rgba(6, 11, 25, 0.96));
+}
+
+.group:hover .game-icon-pedestal-cyan {
+  border-color: rgba(34, 211, 238, 0.65);
+  box-shadow:
+    inset 0 2px 8px rgba(2, 6, 23, 0.72),
+    0 0 20px -4px rgba(34, 211, 238, 0.32);
+}
+
+.game-icon-pedestal-emerald {
+  border-color: rgba(52, 211, 153, 0.3);
+  background: radial-gradient(circle at 50% 35%, rgba(8, 52, 39, 0.88), rgba(6, 12, 22, 0.96));
+}
+
+.group:hover .game-icon-pedestal-emerald {
+  border-color: rgba(52, 211, 153, 0.68);
+  box-shadow:
+    inset 0 2px 8px rgba(2, 6, 23, 0.72),
+    0 0 20px -4px rgba(16, 185, 129, 0.34);
+}
+
+.game-tile-card {
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(180deg, rgba(20, 30, 54, 0.95) 0%, rgba(9, 14, 29, 0.98) 100%);
+  border: 1px solid rgba(148, 163, 184, 0.17);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 10px 24px -14px rgba(2, 6, 23, 0.88);
+  transition:
+    transform 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 180ms ease,
+    box-shadow 180ms ease;
+}
+
+.game-tile-card::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(circle at 50% 28%, rgba(251, 191, 36, 0.1), transparent 62%);
+  opacity: 0;
+  transition: opacity 200ms ease;
+  pointer-events: none;
+}
+
+.game-tile-card:hover {
+  transform: translateY(-3px);
+  border-color: rgba(251, 191, 36, 0.58);
+  box-shadow:
+    inset 0 1px 0 rgba(254, 243, 199, 0.16),
+    0 16px 32px -14px rgba(245, 158, 11, 0.28),
+    0 6px 14px -6px rgba(2, 6, 23, 0.75);
+}
+
+.game-tile-card:hover::before {
+  opacity: 1;
+}
+
+.game-tile-card:active {
+  transform: translateY(0) scale(0.985);
+}
+
+.game-tile-mc {
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(180deg, rgba(12, 48, 39, 0.94) 0%, rgba(8, 18, 28, 0.98) 100%);
+  border: 1px solid rgba(52, 211, 153, 0.42);
+  box-shadow:
+    inset 0 1px 0 rgba(167, 243, 208, 0.18),
+    0 12px 26px -14px rgba(16, 185, 129, 0.35);
+  transition:
+    transform 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 180ms ease,
+    box-shadow 180ms ease;
+}
+
+.game-tile-mc:hover {
+  transform: translateY(-3px);
+  border-color: rgba(52, 211, 153, 0.8);
+  box-shadow:
+    inset 0 1px 0 rgba(167, 243, 208, 0.26),
+    0 18px 36px -14px rgba(16, 185, 129, 0.42);
+}
+
+.game-tile-mc:active {
+  transform: translateY(0) scale(0.985);
+}
+
+.game-tile-2p {
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(135deg, rgba(11, 40, 62, 0.94) 0%, rgba(12, 20, 41, 0.97) 55%, rgba(9, 13, 27, 0.99) 100%);
+  border: 1px solid rgba(34, 211, 238, 0.34);
+  box-shadow:
+    inset 0 1px 0 rgba(165, 243, 252, 0.14),
+    0 12px 26px -14px rgba(6, 182, 212, 0.3);
+  transition:
+    transform 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 180ms ease,
+    box-shadow 180ms ease;
+}
+
+.game-tile-2p:hover {
+  transform: translateY(-3px);
+  border-color: rgba(34, 211, 238, 0.72);
+  box-shadow:
+    inset 0 1px 0 rgba(165, 243, 252, 0.24),
+    0 18px 36px -14px rgba(34, 211, 238, 0.34);
+}
+
+.game-tile-2p:active {
+  transform: translateY(0) scale(0.985);
+}
+
+.game-tile-side {
+  background: linear-gradient(180deg, rgba(22, 31, 58, 0.95) 0%, rgba(10, 15, 31, 0.98) 100%);
+  border: 1px solid rgba(129, 140, 248, 0.24);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 8px 18px -12px rgba(2, 6, 23, 0.85);
+  transition:
+    transform 160ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 160ms ease,
+    box-shadow 160ms ease;
+}
+
+.game-tile-side:hover {
+  transform: translateY(-2px);
+  border-color: rgba(129, 140, 248, 0.68);
+  box-shadow:
+    inset 0 1px 0 rgba(224, 231, 255, 0.16),
+    0 12px 24px -12px rgba(99, 102, 241, 0.35);
+}
+
+.game-tile-side:active {
+  transform: translateY(0) scale(0.985);
+}
+
+.game-arena-shell {
+  background: linear-gradient(180deg, rgba(16, 24, 46, 0.97) 0%, rgba(7, 12, 25, 0.99) 100%);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 20px 44px -18px rgba(2, 6, 23, 0.9);
+}
+
+.game-goal-strip {
+  background: linear-gradient(90deg, rgba(15, 23, 42, 0.96) 0%, rgba(22, 33, 58, 0.95) 100%);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  border-inline-start: 3px solid #f59e0b;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.07),
+    0 8px 20px -14px rgba(2, 6, 23, 0.8);
+}
+
+.game-goal-strip-cyan {
+  border-inline-start-color: #22d3ee;
+}
+
+.game-goal-strip-emerald {
+  border-inline-start-color: #34d399;
+}
+
+.game-goal-strip-pink {
+  border-inline-start-color: #f472b6;
+}
+
+.game-goal-strip-lime {
+  border-inline-start-color: #a3e635;
+}
+
+.game-progress-track {
+  background: rgba(3, 7, 18, 0.9);
+  border: 1px solid rgba(148, 163, 184, 0.14);
+  box-shadow: inset 0 1px 3px rgba(2, 6, 23, 0.85);
+}
+
+.game-progress-fill {
+  position: relative;
+  box-shadow: 0 0 10px rgba(251, 191, 36, 0.45);
+}
+
+.game-hud-strip {
+  background: linear-gradient(180deg, rgba(11, 18, 36, 0.96) 0%, rgba(6, 11, 23, 0.98) 100%);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.07),
+    inset 0 2px 6px rgba(2, 6, 23, 0.65);
+}
+
+.game-canvas-bezel {
+  background-color: #040814;
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.05),
+    inset 0 0 36px rgba(2, 6, 23, 0.8),
+    0 24px 48px -18px rgba(2, 6, 23, 0.94);
+}
+
+.game-overlay-backdrop {
+  background: radial-gradient(circle at 50% 45%, rgba(15, 23, 42, 0.86) 0%, rgba(3, 7, 18, 0.94) 100%);
+  overflow-y: auto;
+}
+
+.game-overlay-dialog {
+  background: linear-gradient(180deg, rgba(20, 30, 56, 0.98) 0%, rgba(9, 14, 29, 0.99) 100%);
+  border: 1px solid rgba(251, 191, 36, 0.34);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 24px 56px -16px rgba(2, 6, 23, 0.95);
+}
+
+/* Tactile Arcade Buttons */
+.game-btn-tactile {
+  min-height: 40px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  background: linear-gradient(180deg, rgba(38, 49, 77, 0.96) 0%, rgba(20, 29, 50, 0.98) 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 2px 0 rgba(2, 6, 23, 0.85),
+    0 6px 14px -8px rgba(2, 6, 23, 0.75);
+  transition:
+    transform 140ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 140ms ease,
+    box-shadow 140ms ease,
+    filter 140ms ease;
+}
+
+.game-btn-tactile:hover:not(:disabled) {
+  border-color: rgba(148, 163, 184, 0.45);
+  filter: brightness(1.08);
+}
+
+.game-btn-tactile:active:not(:disabled) {
+  transform: translateY(1.5px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 0 0 rgba(2, 6, 23, 0.85);
+}
+
+.game-btn-amber {
+  min-height: 42px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  border: 1px solid rgba(253, 224, 71, 0.5);
+  background: linear-gradient(180deg, #fbbf24 0%, #f59e0b 55%, #d97706 100%);
+  color: #090d1b;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.55),
+    0 3px 0 #92400e,
+    0 12px 24px -8px rgba(245, 158, 11, 0.55);
+  transition:
+    transform 140ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 140ms ease,
+    filter 140ms ease;
+}
+
+.game-btn-amber:hover:not(:disabled) {
+  transform: translateY(-1px);
+  filter: brightness(1.05);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.65),
+    0 4px 0 #92400e,
+    0 16px 28px -8px rgba(245, 158, 11, 0.7);
+}
+
+.game-btn-amber:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.35),
+    0 1px 0 #92400e;
+}
+
+.game-btn-emerald {
+  min-height: 42px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  border: 1px solid rgba(110, 231, 183, 0.5);
+  background: linear-gradient(180deg, #34d399 0%, #10b981 60%, #059669 100%);
+  color: #052e22;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.45),
+    0 3px 0 #065f46,
+    0 12px 24px -8px rgba(16, 185, 129, 0.5);
+  transition:
+    transform 140ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 140ms ease,
+    filter 140ms ease;
+}
+
+.game-btn-emerald:hover:not(:disabled) {
+  transform: translateY(-1px);
+  filter: brightness(1.06);
+}
+
+.game-btn-emerald:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.3),
+    0 1px 0 #065f46;
+}
+
+.game-btn-indigo {
+  min-height: 42px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  border: 1px solid rgba(165, 180, 252, 0.45);
+  background: linear-gradient(180deg, #818cf8 0%, #6366f1 58%, #4f46e5 100%);
+  color: #ffffff;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.35),
+    0 3px 0 #312e81,
+    0 12px 24px -8px rgba(99, 102, 241, 0.48);
+  transition:
+    transform 140ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 140ms ease,
+    filter 140ms ease;
+}
+
+.game-btn-indigo:hover:not(:disabled) {
+  transform: translateY(-1px);
+  filter: brightness(1.07);
+}
+
+.game-btn-indigo:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.25),
+    0 1px 0 #312e81;
+}
+
+/* Specialized Mini-Arcade Surfaces */
+.memory-card-tile {
+  position: relative;
+  border-radius: 1rem;
+  transition:
+    transform 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 180ms ease,
+    box-shadow 180ms ease,
+    background 180ms ease;
+}
+
+.memory-card-back {
+  background:
+    radial-gradient(circle at 50% 45%, rgba(244, 114, 182, 0.14), transparent 62%),
+    linear-gradient(160deg, rgba(24, 34, 62, 0.96) 0%, rgba(10, 15, 31, 0.99) 100%);
+  border: 1px solid rgba(244, 114, 182, 0.26);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 6px 14px -8px rgba(2, 6, 23, 0.85);
+}
+
+.memory-card-back:hover {
+  transform: translateY(-2px);
+  border-color: rgba(244, 114, 182, 0.68);
+  box-shadow:
+    inset 0 1px 0 rgba(251, 207, 232, 0.18),
+    0 12px 24px -10px rgba(244, 114, 182, 0.32);
+}
+
+.memory-card-revealed {
+  background:
+    radial-gradient(circle at 50% 40%, rgba(251, 191, 36, 0.18), transparent 68%),
+    linear-gradient(180deg, rgba(35, 47, 78, 0.98) 0%, rgba(17, 24, 45, 0.99) 100%);
+  border: 2px solid rgba(251, 191, 36, 0.82);
+  box-shadow: 0 10px 24px -10px rgba(245, 158, 11, 0.38);
+}
+
+.memory-card-matched {
+  background:
+    radial-gradient(circle at 50% 40%, rgba(52, 211, 153, 0.22), transparent 68%),
+    linear-gradient(180deg, rgba(10, 56, 44, 0.94) 0%, rgba(6, 29, 26, 0.98) 100%);
+  border: 2px solid rgba(52, 211, 153, 0.68);
+  box-shadow:
+    inset 0 1px 0 rgba(167, 243, 208, 0.22),
+    0 8px 20px -10px rgba(16, 185, 129, 0.35);
+}
+
+.whack-pit-hole {
+  position: relative;
+  border-radius: 1.125rem;
+  background:
+    radial-gradient(ellipse 72% 45% at 50% 78%, rgba(2, 6, 23, 0.95), transparent 80%),
+    linear-gradient(180deg, rgba(22, 31, 56, 0.96) 0%, rgba(8, 12, 25, 0.99) 100%);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  box-shadow:
+    inset 0 6px 14px rgba(2, 6, 23, 0.82),
+    0 1px 0 rgba(255, 255, 255, 0.06);
+  transition:
+    transform 130ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 140ms ease,
+    box-shadow 140ms ease;
+}
+
+.whack-pit-hole:hover {
+  border-color: rgba(251, 191, 36, 0.55);
+}
+
+.whack-pit-hole:active {
+  transform: scale(0.96);
+}
+
+.whack-pit-hole-active {
+  background:
+    radial-gradient(circle at 50% 45%, rgba(251, 191, 36, 0.22), transparent 68%),
+    linear-gradient(180deg, rgba(35, 45, 72, 0.98) 0%, rgba(12, 18, 34, 0.99) 100%);
+  border-color: rgba(251, 191, 36, 0.78);
+  box-shadow:
+    inset 0 4px 12px rgba(2, 6, 23, 0.6),
+    0 0 22px -6px rgba(251, 191, 36, 0.48);
+}
+
+.whack-pit-hole-bomb {
+  background:
+    radial-gradient(circle at 50% 45%, rgba(244, 63, 94, 0.24), transparent 68%),
+    linear-gradient(180deg, rgba(48, 19, 34, 0.98) 0%, rgba(18, 9, 20, 0.99) 100%);
+  border-color: rgba(251, 113, 133, 0.75);
+  box-shadow:
+    inset 0 4px 12px rgba(2, 6, 23, 0.65),
+    0 0 22px -6px rgba(244, 63, 94, 0.48);
+}
+
+.simon-crystal-pad {
+  border-radius: 1.25rem;
+  box-shadow:
+    inset 0 2px 0 rgba(255, 255, 255, 0.22),
+    inset 0 -4px 10px rgba(2, 6, 23, 0.55),
+    0 8px 18px -10px rgba(2, 6, 23, 0.85);
+  transition:
+    transform 150ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 150ms ease,
+    filter 150ms ease;
+}
+
+.simon-crystal-pad:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.simon-pad-lit {
+  transform: scale(1.04);
+  filter: brightness(1.18);
+  box-shadow:
+    inset 0 2px 0 rgba(255, 255, 255, 0.6),
+    0 0 28px -2px currentColor;
+}
+
+.math-display-screen {
+  background:
+    radial-gradient(circle at 50% 25%, rgba(163, 230, 53, 0.1), transparent 70%),
+    linear-gradient(180deg, #0b1426 0%, #050a16 100%);
+  border: 1px solid rgba(163, 230, 53, 0.35);
+  box-shadow:
+    inset 0 2px 10px rgba(2, 6, 23, 0.9),
+    0 0 24px -10px rgba(132, 204, 22, 0.35);
+}
+
+.math-option-key {
+  min-height: 52px;
+  background: linear-gradient(180deg, rgba(25, 36, 63, 0.98) 0%, rgba(12, 19, 36, 0.99) 100%);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.1),
+    0 3px 0 rgba(2, 6, 23, 0.9);
+  transition:
+    transform 130ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 140ms ease,
+    background 140ms ease,
+    color 140ms ease;
+}
+
+.math-option-key:hover {
+  transform: translateY(-2px);
+  border-color: rgba(163, 230, 53, 0.85);
+  background: linear-gradient(180deg, #a3e635 0%, #84cc16 100%);
+  color: #090d1b;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.55),
+    0 4px 0 #3f6212,
+    0 12px 22px -8px rgba(132, 204, 22, 0.48);
+}
+
+.math-option-key:active {
+  transform: translateY(1.5px);
+}
+
+.clicker-core-orb {
+  background:
+    radial-gradient(circle at 38% 30%, rgba(251, 191, 36, 0.28), rgba(15, 23, 42, 0.96) 66%);
+  border: 3px solid rgba(251, 191, 36, 0.72);
+  box-shadow:
+    inset 0 2px 14px rgba(254, 243, 199, 0.22),
+    0 0 0 6px rgba(245, 158, 11, 0.12),
+    0 18px 40px -10px rgba(245, 158, 11, 0.45);
+  transition:
+    transform 120ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 150ms ease,
+    border-color 150ms ease;
+}
+
+.clicker-core-orb:hover {
+  transform: scale(1.04);
+  border-color: rgba(253, 224, 71, 0.95);
+  box-shadow:
+    inset 0 2px 16px rgba(254, 243, 199, 0.32),
+    0 0 0 9px rgba(245, 158, 11, 0.18),
+    0 22px 46px -8px rgba(245, 158, 11, 0.58);
+}
+
+.clicker-core-orb:active {
+  transform: scale(0.94);
+}
+
+.leaderboard-panel {
+  background: linear-gradient(180deg, rgba(18, 27, 50, 0.96) 0%, rgba(9, 14, 29, 0.98) 100%);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 16px 36px -16px rgba(2, 6, 23, 0.85);
+}
+
+.leaderboard-row {
+  background: linear-gradient(90deg, rgba(15, 23, 42, 0.92) 0%, rgba(11, 17, 34, 0.96) 100%);
+  border: 1px solid rgba(148, 163, 184, 0.14);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  transition: border-color 150ms ease, transform 150ms ease;
+}
+
+.leaderboard-row:hover {
+  border-color: rgba(251, 191, 36, 0.35);
+}
+
+.leaderboard-row-top {
+  border-color: rgba(251, 191, 36, 0.34);
+  background: linear-gradient(90deg, rgba(45, 32, 12, 0.42) 0%, rgba(15, 23, 42, 0.95) 65%);
+}
+
+/* Minecraft 3D Craft & Hotbar Tactile Controls */
+.mc-craft-card {
+  background: linear-gradient(180deg, rgba(21, 31, 56, 0.96) 0%, rgba(10, 15, 30, 0.98) 100%);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07);
+}
+
+.mc-craft-card-target {
+  background: linear-gradient(180deg, rgba(10, 52, 40, 0.94) 0%, rgba(7, 25, 26, 0.98) 100%);
+  border: 1px solid rgba(52, 211, 153, 0.65);
+  box-shadow:
+    inset 0 1px 0 rgba(167, 243, 208, 0.18),
+    0 10px 24px -14px rgba(16, 185, 129, 0.45);
+}
+
+.mc-hotbar-dock {
+  background: linear-gradient(180deg, rgba(14, 21, 41, 0.96) 0%, rgba(6, 10, 22, 0.98) 100%);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 10px 24px -12px rgba(2, 6, 23, 0.85);
+}
+
+.mc-hotbar-slot {
+  min-height: 40px;
+  background: linear-gradient(180deg, rgba(24, 34, 59, 0.94) 0%, rgba(12, 18, 35, 0.98) 100%);
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  transition: transform 130ms ease, border-color 130ms ease, box-shadow 130ms ease;
+}
+
+.mc-hotbar-slot-active {
+  background: linear-gradient(180deg, rgba(16, 85, 62, 0.95) 0%, rgba(6, 46, 36, 0.98) 100%);
+  border: 1px solid rgba(52, 211, 153, 0.85);
+  box-shadow:
+    inset 0 1px 0 rgba(167, 243, 208, 0.25),
+    0 0 16px -4px rgba(16, 185, 129, 0.45);
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
@@ -350,7 +984,28 @@
 
   .game-card-interactive:hover,
   .amber-cta-glow:hover,
-  .amber-cta-glow:active {
+  .amber-cta-glow:active,
+  .game-tile-card:hover,
+  .game-tile-card:active,
+  .game-tile-mc:hover,
+  .game-tile-mc:active,
+  .game-tile-2p:hover,
+  .game-tile-2p:active,
+  .game-tile-side:hover,
+  .game-tile-side:active,
+  .game-btn-tactile:active,
+  .game-btn-amber:hover,
+  .game-btn-amber:active,
+  .game-btn-emerald:hover,
+  .game-btn-emerald:active,
+  .game-btn-indigo:hover,
+  .game-btn-indigo:active,
+  .memory-card-back:hover,
+  .whack-pit-hole:active,
+  .simon-pad-lit,
+  .math-option-key:hover,
+  .clicker-core-orb:hover,
+  .clicker-core-orb:active {
     transform: none;
   }
 

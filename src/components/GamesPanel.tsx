@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { HolikDef } from '../types/holik';
-import { playTone } from '../utils/audio';
+import { getMuted, playTone, setMuted } from '../utils/audio';
 import {
   aggregateGameBuffs,
   computeStageKlonkReward,
@@ -30,6 +30,7 @@ import {
   recordLeaderboardRun,
   saveDailyLeaderboard,
   saveLeaderboard,
+  TWO_PLAYER_GAMES,
 } from '../utils/holikGames';
 import { drawStyledHolik } from '../utils/holikRenderer';
 import { getScaledCanvasCoords, getSideMoreGames } from '../utils/miniGamesLogic';
@@ -37,8 +38,11 @@ import { GameIcon } from './GameIcon';
 import { HolikAvatar } from './HolikAvatar';
 import { MinecraftHolikGame } from './MinecraftHolikGame';
 import { MiniArcadeGames } from './MiniArcadeGames';
+import { type TwoPlayerGameId, TwoPlayerGames } from './TwoPlayerGames';
 
-type GamePhase = 'MENU' | 'PLAYING' | 'GAME_OVER';
+type GamePhase = 'MENU' | 'PLAYING' | 'PAUSED' | 'GAME_OVER';
+
+const TWO_PLAYER_ID_SET = new Set<string>(['duel_hockey', 'duel_pong', 'duel_tanks', 'coop_collect']);
 
 interface SparkParticle {
   x: number;
@@ -229,6 +233,8 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
   const [dailyDateKey, setDailyDateKey] = useState<string>(() => getDailyChallengeDateKey());
   const [enteredGame, setEnteredGame] = useState<HolikGameId | null>(null);
   const [showExtraGames, setShowExtraGames] = useState<boolean>(false);
+  const [hubFilter, setHubFilter] = useState<'all' | 'two_player'>('all');
+  const [mutedUi, setMutedUi] = useState<boolean>(() => getMuted());
   const [selectedGame, setSelectedGame] = useState<HolikGameId>('portal');
   const [gameMode, setGameMode] = useState<HolikGameMode>('classic');
   const [phase, setPhase] = useState<GamePhase>('MENU');
@@ -692,9 +698,30 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
     }
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (phaseRef.current !== 'PLAYING' || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
       const tag = document.activeElement?.tagName ?? '';
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
+      const curGame = selectedGameRef.current;
+      const isPhysics = curGame === 'portal' || curGame === 'catcher' || curGame === 'slingshot';
+      if (isPhysics && (e.code === 'KeyP' || e.code === 'Escape')) {
+        if (phaseRef.current === 'PLAYING') {
+          phaseRef.current = 'PAUSED';
+          setPhase('PAUSED');
+        } else if (phaseRef.current === 'PAUSED') {
+          phaseRef.current = 'PLAYING';
+          setPhase('PLAYING');
+        }
+        return;
+      }
+      if (isPhysics && e.code === 'KeyM') {
+        const nextMuted = !getMuted();
+        setMuted(nextMuted);
+        setMutedUi(nextMuted);
+        return;
+      }
+
+      if (phaseRef.current !== 'PLAYING') return;
       if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A' || e.code === 'KeyA') {
         if (selectedGameRef.current === 'catcher') e.preventDefault();
         engineRef.current.keysDown.left = true;
@@ -749,6 +776,14 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
 
       ctx.clearRect(0, 0, width, height);
       ctx.save();
+
+      // Atmospheric deep-space stars for crisp arcade depth
+      ctx.fillStyle = 'rgba(226, 232, 240, 0.25)';
+      for (let st = 0; st < 28; st++) {
+        const sx = ((st * 137 + Math.floor(now * 0.012 * ((st % 3) + 1))) % width);
+        const sy = (st * 89 + 23) % height;
+        ctx.fillRect(sx, sy, st % 4 === 0 ? 2 : 1.2, st % 4 === 0 ? 2 : 1.2);
+      }
 
       if (eng.shakeFrames > 0) {
         eng.shakeFrames -= 1;
@@ -1771,17 +1806,19 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
     >
       {/* HUB VIEW: 15 Rounded-Square Tiles + Corner "עוד משחקים" (4 games) */}
       {enteredGame === null ? (
-        <div className="relative flex flex-col gap-5">
-          {/* Hub Top Bar + Corner Extra Games Button */}
-          <div className="relative z-30 glass-panel rounded-2xl p-4 sm:px-5 flex flex-wrap items-center justify-between gap-3 border border-slate-800/80">
+        <div className="games-hub-stage relative flex flex-col gap-5">
+          {/* Hub Top Command Bar + Corner Extra Games Button */}
+          <div className="relative z-30 game-command-bar rounded-2xl p-4 sm:px-5 flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-3">
-              <div className="flex items-center gap-2.5 bg-slate-950/80 border border-slate-800 rounded-xl px-3 py-1.5">
-                <HolikAvatar holik={activeHolik} size={34} />
+              <div className="flex items-center gap-2.5 px-1">
+                <div className="game-icon-pedestal p-1.5 rounded-xl shrink-0">
+                  <HolikAvatar holik={activeHolik} size={34} />
+                </div>
                 <div>
                   <div className="text-xs font-extrabold text-white leading-tight">
                     {activeHolik.name}
                   </div>
-                  <div className="text-[11px] text-amber-300">
+                  <div className="text-[11px] text-amber-300/90 font-medium">
                     {activeHolik.abilities.length > 0
                       ? `יכולות ב-${activeHolik.abilities.length} משחקים`
                       : 'חוליק חינמי · קנו חוליקים ליכולות!'}
@@ -1792,7 +1829,7 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
               <div
                 role="tablist"
                 aria-label="מצב משחק"
-                className="inline-flex items-center gap-1 p-1 rounded-xl bg-slate-950/85 border border-slate-800"
+                className="game-segmented-rail inline-flex items-center gap-1 p-1 rounded-xl"
               >
                 <button
                   id="mode-classic"
@@ -1800,9 +1837,9 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
                   role="tab"
                   aria-selected={gameMode === 'classic'}
                   onClick={() => handleSelectMode('classic')}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition whitespace-nowrap cursor-pointer ${
+                  className={`min-h-[36px] px-3.5 py-1.5 rounded-lg text-xs font-bold transition whitespace-nowrap cursor-pointer ${
                     gameMode === 'classic'
-                      ? 'bg-amber-500 text-slate-950 shadow'
+                      ? 'bg-gradient-to-b from-amber-400 to-amber-500 text-slate-950 shadow-md shadow-amber-500/25'
                       : 'text-slate-300 hover:text-white hover:bg-slate-800/70'
                   }`}
                 >
@@ -1814,23 +1851,58 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
                   role="tab"
                   aria-selected={gameMode === 'daily'}
                   onClick={() => handleSelectMode('daily')}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition whitespace-nowrap cursor-pointer ${
+                  className={`min-h-[36px] px-3.5 py-1.5 rounded-lg text-xs font-bold transition whitespace-nowrap cursor-pointer ${
                     gameMode === 'daily'
-                      ? 'bg-gradient-to-l from-amber-400 to-orange-500 text-slate-950 shadow'
+                      ? 'bg-gradient-to-l from-amber-400 to-orange-500 text-slate-950 shadow-md shadow-orange-500/25'
                       : 'text-amber-200/90 hover:text-white hover:bg-slate-800/70'
                   }`}
                 >
                   📅 אתגר יומי
                 </button>
               </div>
+
+              <div
+                role="tablist"
+                aria-label="סינון קטגוריה"
+                className="game-segmented-rail inline-flex items-center gap-1 p-1 rounded-xl"
+              >
+                <button
+                  id="filter-all-games"
+                  type="button"
+                  role="tab"
+                  aria-selected={hubFilter === 'all'}
+                  onClick={() => setHubFilter('all')}
+                  className={`min-h-[36px] px-3.5 py-1.5 rounded-lg text-xs font-bold transition whitespace-nowrap cursor-pointer ${
+                    hubFilter === 'all'
+                      ? 'bg-gradient-to-b from-sky-400 to-sky-500 text-slate-950 shadow-md shadow-sky-500/25'
+                      : 'text-slate-300 hover:text-white hover:bg-slate-800/70'
+                  }`}
+                >
+                  הכל ({GAME_CATALOG.length - EXTRA_4_GAMES.length})
+                </button>
+                <button
+                  id="filter-two-player"
+                  type="button"
+                  role="tab"
+                  aria-selected={hubFilter === 'two_player'}
+                  onClick={() => setHubFilter('two_player')}
+                  className={`min-h-[36px] px-3.5 py-1.5 rounded-lg text-xs font-bold transition whitespace-nowrap cursor-pointer ${
+                    hubFilter === 'two_player'
+                      ? 'bg-gradient-to-b from-cyan-300 to-cyan-400 text-slate-950 shadow-md shadow-cyan-500/25'
+                      : 'text-cyan-200 hover:text-white hover:bg-slate-800/70'
+                  }`}
+                >
+                  👥 לשניים ({TWO_PLAYER_GAMES.length})
+                </button>
+              </div>
             </div>
 
             {/* Corner Button: עוד משחקים (4) + Klonks Balance */}
-            <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex flex-wrap items-center gap-3">
               {typeof klonks === 'number' && (
                 <div
                   data-testid="games-klonks-balance"
-                  className="px-3.5 py-2 rounded-xl bg-amber-500/15 border border-amber-400/40 text-amber-200 text-xs sm:text-sm font-extrabold font-mono-tech tabular-nums"
+                  className="text-amber-200 text-xs sm:text-sm font-extrabold font-mono-tech tabular-nums px-2"
                 >
                   🪙 {formatKlonks(klonks)}
                 </div>
@@ -1843,15 +1915,15 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
                   setShowExtraGames((prev) => !prev);
                   playTone(540, 0.05, 'sine', 0.04);
                 }}
-                className={`px-4 py-2 rounded-xl border text-xs sm:text-sm font-extrabold transition cursor-pointer flex items-center gap-2 ${
+                className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-extrabold whitespace-nowrap cursor-pointer flex items-center gap-2 ${
                   showExtraGames
-                    ? 'bg-indigo-500 text-slate-950 border-indigo-300 shadow-lg'
-                    : 'bg-indigo-500/15 hover:bg-indigo-500/25 border-indigo-400/45 text-indigo-200'
+                    ? 'game-btn-indigo'
+                    : 'game-btn-tactile border-indigo-400/45 text-indigo-200'
                 }`}
               >
                 <span>✨ עוד משחקים</span>
-                <span className="font-mono-tech text-[11px] bg-slate-950/60 text-indigo-200 px-1.5 py-0.5 rounded-md">
-                  {EXTRA_4_GAMES.length}
+                <span className="font-mono-tech text-[11px] opacity-85">
+                  ({EXTRA_4_GAMES.length})
                 </span>
               </button>
             </div>
@@ -1860,21 +1932,21 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
           {showExtraGames && (
             <div
               id="extra-games-popover"
-              className="rounded-2xl border border-indigo-400/45 bg-slate-950/95 p-4 shadow-xl space-y-3"
+              className="game-arena-shell rounded-2xl border-indigo-400/45 p-4 sm:p-5 space-y-3.5"
             >
-              <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+              <div className="flex items-center justify-between border-b border-slate-800/90 pb-2.5">
                 <span className="text-xs sm:text-sm font-extrabold text-indigo-200">
                   עוד 4 משחקים מהירים
                 </span>
                 <button
                   type="button"
                   onClick={() => setShowExtraGames(false)}
-                  className="text-xs text-slate-400 hover:text-white px-2 py-1 rounded-lg bg-slate-900 cursor-pointer"
+                  className="game-btn-tactile min-h-[34px] px-3 rounded-lg text-xs text-slate-300 hover:text-white cursor-pointer whitespace-nowrap"
                 >
                   סגור ✕
                 </button>
               </div>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5">
                 {EXTRA_4_GAMES.map((item) => {
                   const hasBoost = getHolikAbilitiesForGame(activeHolik, item.id).length > 0;
                   const best = currentBoards[item.id]?.bestScore ?? 0;
@@ -1884,21 +1956,23 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
                       id={`game-card-${item.id}`}
                       type="button"
                       onClick={() => handleEnterGame(item.id)}
-                      className="group relative rounded-2xl border border-slate-800 hover:border-indigo-400/70 bg-slate-900/90 hover:bg-slate-800/90 p-3 flex flex-col items-center justify-between text-center gap-2 transition cursor-pointer"
+                      className="group game-tile-side relative rounded-2xl p-3.5 flex flex-col items-center justify-between text-center gap-2.5 cursor-pointer"
                     >
                       {hasBoost && (
                         <span
                           title="החוליק שלך נותן בונוס במשחק הזה!"
-                          className="absolute top-2 right-2 text-[10px] font-bold text-emerald-300"
+                          className="absolute top-2.5 right-2.5 text-[10px] font-bold text-emerald-300"
                         >
                           ⚡
                         </span>
                       )}
-                      <GameIcon
-                        gameId={item.id}
-                        className="w-12 h-12 transition-transform group-hover:scale-110"
-                      />
-                      <div className="w-full space-y-0.5">
+                      <div className="game-icon-pedestal p-2.5">
+                        <GameIcon
+                          gameId={item.id}
+                          className="w-12 h-12 transition-transform duration-200 group-hover:scale-110"
+                        />
+                      </div>
+                      <div className="w-full space-y-0.5 pt-1 border-t border-slate-800/70">
                         <div className="text-xs font-extrabold text-white truncate">
                           {item.title}
                         </div>
@@ -1913,89 +1987,145 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
             </div>
           )}
 
-          <div className="flex flex-wrap items-center justify-between gap-2 px-1">
-            <h2 className="text-base sm:text-lg font-extrabold text-white">
-              🎮 15 משחקי החוליקים — בחרו משחק ולחצו לכניסה
-            </h2>
-            <p className="text-xs text-amber-300/90 font-semibold">
-              כל מעבר שלב מעניק החל מ־{formatKlonks(computeStageKlonkReward(1))} (ועולה ככל שמתקדמים בשלבים!)
-            </p>
+          {/* Dedicated 2-Player Arena Section */}
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-baseline justify-between gap-2 px-1">
+              <h2 className="text-base sm:text-lg font-extrabold text-cyan-200 flex items-center gap-2">
+                <span>👥 משחקים לשניים (1v1 ושיתוף פעולה)</span>
+              </h2>
+              <p className="text-xs text-cyan-300/85 font-semibold">
+                מקלדת משותפת (WASD מול חצים) או 2 חצאי מסך · כולל מצב בוט חכם
+              </p>
+            </div>
+            <div
+              data-testid="two-player-hub-grid"
+              className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4"
+            >
+              {TWO_PLAYER_GAMES.map((item) => {
+                const best = currentBoards[item.id]?.bestScore ?? 0;
+                const gameAbilities = getHolikAbilitiesForGame(activeHolik, item.id);
+                return (
+                  <button
+                    key={item.id}
+                    id={`game-card-${item.id}`}
+                    type="button"
+                    onClick={() => handleEnterGame(item.id)}
+                    className="group game-tile-2p relative rounded-2xl p-4 flex items-center gap-3.5 text-right cursor-pointer"
+                  >
+                    <div className="game-icon-pedestal game-icon-pedestal-cyan p-2.5 shrink-0">
+                      <GameIcon
+                        gameId={item.id}
+                        className="w-12 h-12 transition-transform duration-200 group-hover:scale-110"
+                      />
+                    </div>
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex items-center justify-between gap-2 text-[10px]">
+                        <span className="font-bold text-cyan-300 truncate">{item.badgeText}</span>
+                        {gameAbilities.length > 0 && (
+                          <span className="font-extrabold text-emerald-300 shrink-0">⚡ בונוס</span>
+                        )}
+                      </div>
+                      <div className="text-sm font-extrabold text-white truncate">{item.title}</div>
+                      <div className="text-[11px] text-slate-400 line-clamp-2 leading-snug">{item.subtitle}</div>
+                      <div className="text-[11px] font-mono-tech tabular-nums text-amber-300/95 pt-0.5">
+                        {best > 0 ? `שיא: ${best.toLocaleString('he-IL')}` : 'דו־קרב עכשיו ▶'}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
-          {/* 15 Rounded-Square Game Tiles */}
-          <div
-            data-testid="games-hub-grid"
-            className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3.5"
-          >
-            {MAIN_15_GAMES.map((item) => {
-              const best = currentBoards[item.id]?.bestScore ?? 0;
-              const gameAbilities = getHolikAbilitiesForGame(activeHolik, item.id);
-              const isMinecraft = item.id === 'minecraft';
-              return (
-                <button
-                  key={item.id}
-                  id={`game-card-${item.id}`}
-                  type="button"
-                  onClick={() => handleEnterGame(item.id)}
-                  className={`group relative aspect-square rounded-2xl p-3.5 flex flex-col items-center justify-between text-center border transition-all cursor-pointer shadow-lg hover:-translate-y-0.5 ${
-                    isMinecraft
-                      ? 'bg-gradient-to-b from-emerald-950/60 to-slate-900/95 border-emerald-500/45 hover:border-emerald-400'
-                      : 'glass-panel border-slate-800/85 hover:border-amber-400/70 hover:bg-slate-900/95'
-                  }`}
-                >
-                  <div className="w-full flex items-center justify-between text-[10px]">
-                    <span className={isMinecraft ? 'text-emerald-300 font-bold' : 'text-slate-400'}>
-                      {item.badgeText}
-                    </span>
-                    {gameAbilities.length > 0 && (
-                      <span
-                        title={gameAbilities.map((a) => a.label).join(' · ')}
-                        className="text-emerald-300 font-extrabold"
-                      >
-                        ⚡ בונוס
-                      </span>
-                    )}
-                  </div>
+          {hubFilter === 'all' && (
+            <>
+              <div className="flex flex-wrap items-baseline justify-between gap-2 px-1 pt-1">
+                <h2 className="text-base sm:text-lg font-extrabold text-white">
+                  🎮 15 משחקי החוליקים — בחרו משחק ולחצו לכניסה
+                </h2>
+                <p className="text-xs text-amber-300/90 font-semibold">
+                  כל מעבר שלב מעניק החל מ־{formatKlonks(computeStageKlonkReward(1))} (ועולה ככל שמתקדמים בשלבים)
+                </p>
+              </div>
 
-                  <div className="flex-1 flex items-center justify-center">
-                    <GameIcon
-                      gameId={item.id}
-                      className="w-14 h-14 sm:w-16 sm:h-16 transition-transform duration-200 group-hover:scale-110"
-                    />
-                  </div>
+              {/* 15 Rounded-Square Game Tiles */}
+              <div
+                data-testid="games-hub-grid"
+                className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-4"
+              >
+                {MAIN_15_GAMES.map((item) => {
+                  const best = currentBoards[item.id]?.bestScore ?? 0;
+                  const gameAbilities = getHolikAbilitiesForGame(activeHolik, item.id);
+                  const isMinecraft = item.id === 'minecraft';
+                  return (
+                    <button
+                      key={item.id}
+                      id={`game-card-${item.id}`}
+                      type="button"
+                      onClick={() => handleEnterGame(item.id)}
+                      className={`group relative aspect-square rounded-2xl p-3.5 flex flex-col items-center justify-between text-center cursor-pointer ${
+                        isMinecraft ? 'game-tile-mc' : 'game-tile-card'
+                      }`}
+                    >
+                      <div className="w-full flex items-center justify-between text-[10px] gap-1">
+                        <span className={`truncate ${isMinecraft ? 'text-emerald-300 font-bold' : 'text-slate-400 font-semibold'}`}>
+                          {item.badgeText}
+                        </span>
+                        {gameAbilities.length > 0 && (
+                          <span
+                            title={gameAbilities.map((a) => a.label).join(' · ')}
+                            className="text-emerald-300 font-extrabold shrink-0"
+                          >
+                            ⚡ בונוס
+                          </span>
+                        )}
+                      </div>
 
-                  <div className="w-full space-y-0.5 pt-1 border-t border-slate-800/70">
-                    <div className="text-xs sm:text-sm font-extrabold text-white truncate">
-                      {item.title}
-                    </div>
-                    <div className="text-[11px] font-mono-tech tabular-nums text-amber-300/90">
-                      {best > 0
-                        ? `${gameMode === 'daily' ? 'יומי: ' : 'שיא: '}${best.toLocaleString('he-IL')}`
-                        : 'לחץ למשחק ▶'}
-                    </div>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
+                      <div className="flex-1 flex items-center justify-center">
+                        <div className={`game-icon-pedestal p-3 ${isMinecraft ? 'game-icon-pedestal-emerald' : ''}`}>
+                          <GameIcon
+                            gameId={item.id}
+                            className="w-12 h-12 sm:w-14 sm:h-14 transition-transform duration-200 group-hover:scale-110"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="w-full space-y-0.5 pt-2 border-t border-slate-800/80">
+                        <div className="text-xs sm:text-sm font-extrabold text-white truncate">
+                          {item.title}
+                        </div>
+                        <div className="text-[11px] font-mono-tech tabular-nums text-amber-300/95">
+                          {best > 0
+                            ? `${gameMode === 'daily' ? 'יומי: ' : 'שיא: '}${best.toLocaleString('he-IL')}`
+                            : 'לחץ למשחק ▶'}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </>
+          )}
         </div>
       ) : (
         /* ACTIVE GAME VIEW WITH TOP-RIGHT "חזרה למשחקים" BUTTON */
         <div className="flex flex-col gap-4">
           {/* Top Bar: Top-Right Back Button in RTL + Game Header + Buffs */}
-          <div className="glass-panel rounded-2xl p-3.5 sm:px-5 flex flex-wrap items-center justify-between gap-3 border border-slate-800/80">
+          <div className="game-command-bar rounded-2xl p-3.5 sm:px-5 flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-3">
               <button
                 id="btn-back-to-games"
                 type="button"
                 onClick={handleBackToHub}
-                className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-amber-400/50 text-amber-200 text-xs sm:text-sm font-extrabold transition cursor-pointer flex items-center gap-1.5 shadow"
+                className="game-btn-tactile px-4 py-2 rounded-xl border-amber-400/50 text-amber-200 text-xs sm:text-sm font-extrabold cursor-pointer whitespace-nowrap"
               >
                 <span>→ חזרה למשחקים</span>
               </button>
 
               <div className="flex items-center gap-2.5">
-                <GameIcon gameId={enteredGame} className="w-10 h-10 shrink-0" />
+                <div className="game-icon-pedestal p-1.5 rounded-xl shrink-0">
+                  <GameIcon gameId={enteredGame} className="w-9 h-9" />
+                </div>
                 <div>
                   <h2 className="text-base sm:text-lg font-extrabold text-white leading-tight">
                     {activeMeta.title}
@@ -2006,9 +2136,9 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2 text-xs">
-              <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-950/85 border border-slate-800">
-                <HolikAvatar holik={activeHolik} size={26} />
+            <div className="flex flex-wrap items-center gap-3 text-xs">
+              <div className="flex items-center gap-2">
+                <HolikAvatar holik={activeHolik} size={24} />
                 <span className="font-bold text-white">{activeHolik.name}:</span>
                 {activeGameAbilities.length > 0 ? (
                   <span className="text-emerald-300 font-semibold">
@@ -2018,16 +2148,20 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
                   <span className="text-slate-400">ללא בונוס במשחק זה</span>
                 )}
               </div>
-              <div className="px-3 py-1.5 rounded-xl bg-amber-500/15 border border-amber-400/35 text-amber-200 font-bold tabular-nums">
+              <span className="text-slate-600 hidden sm:inline" aria-hidden="true">·</span>
+              <div className="text-amber-200 font-bold tabular-nums">
                 פרס שלב: {formatKlonks(computeStageKlonkReward(Math.max(1, hud.level), aggregateGameBuffs(activeHolik, enteredGame).klonkBonusPct))}
               </div>
               {typeof klonks === 'number' && (
-                <div
-                  data-testid="games-klonks-balance"
-                  className="px-3 py-1.5 rounded-xl bg-emerald-500/15 border border-emerald-400/35 text-emerald-200 font-extrabold font-mono-tech tabular-nums"
-                >
-                  🪙 {formatKlonks(klonks)}
-                </div>
+                <>
+                  <span className="text-slate-600 hidden sm:inline" aria-hidden="true">·</span>
+                  <div
+                    data-testid="games-klonks-balance"
+                    className="text-emerald-300 font-extrabold font-mono-tech tabular-nums"
+                  >
+                    🪙 {formatKlonks(klonks)}
+                  </div>
+                </>
               )}
             </div>
           </div>
@@ -2057,14 +2191,14 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
                     return (
                       <div
                         data-testid="game-goal-banner"
-                        className="rounded-xl bg-amber-500/10 border border-amber-400/35 px-3.5 py-2 flex items-center justify-between gap-3"
+                        className="game-goal-strip rounded-xl px-4 py-2.5 flex items-center justify-between gap-3"
                       >
                         <div className="text-xs font-extrabold text-amber-200">
                           🎯 מטרת שלב {hud.level}: <span className="text-white">{goalText}</span>
                         </div>
-                        <div className="w-28 sm:w-36 h-2 rounded-full bg-slate-900 overflow-hidden shrink-0">
+                        <div className="game-progress-track w-28 sm:w-36 h-2.5 rounded-full overflow-hidden shrink-0">
                           <div
-                            className="h-full bg-gradient-to-l from-emerald-400 to-amber-400 transition-all duration-200"
+                            className="game-progress-fill h-full bg-gradient-to-l from-emerald-400 to-amber-400 transition-all duration-200"
                             style={{ width: `${pct}%` }}
                           />
                         </div>
@@ -2073,7 +2207,7 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
                   })()}
 
                   {/* Physics Game Top HUD Bar */}
-                  <div className="glass-panel rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                  <div className="game-hud-strip rounded-2xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
                     <div className="flex flex-wrap items-center gap-3 text-xs sm:text-sm">
                       <span className="text-slate-300">
                         ניקוד:{' '}
@@ -2148,8 +2282,31 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
                       )}
                     </div>
 
-                    {phase === 'PLAYING' && (
+                    {(phase === 'PLAYING' || phase === 'PAUSED') && (
                       <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const nextMuted = !getMuted();
+                            setMuted(nextMuted);
+                            setMutedUi(nextMuted);
+                          }}
+                          aria-label={mutedUi ? 'הפעל צלילים' : 'השתק צלילים'}
+                          className="game-btn-tactile min-h-[36px] min-w-[38px] px-2.5 rounded-xl text-xs font-bold text-slate-200 cursor-pointer"
+                        >
+                          {mutedUi ? '🔇' : '🔊'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const next = phase === 'PAUSED' ? 'PLAYING' : 'PAUSED';
+                            phaseRef.current = next;
+                            setPhase(next);
+                          }}
+                          className="game-btn-tactile min-h-[36px] px-3 rounded-xl text-xs font-bold text-white cursor-pointer whitespace-nowrap"
+                        >
+                          {phase === 'PAUSED' ? 'המשך ▶' : 'השהה ⏸'}
+                        </button>
                         {selectedGame === 'portal' && (
                           <button
                             type="button"
@@ -2157,7 +2314,7 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
                               engineRef.current.barriers = [];
                               playTone(300, 0.06, 'sine', 0.04);
                             }}
-                            className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200 transition cursor-pointer whitespace-nowrap"
+                            className="game-btn-tactile min-h-[36px] px-3 rounded-xl text-xs font-semibold text-slate-200 cursor-pointer whitespace-nowrap"
                           >
                             נקה קירות
                           </button>
@@ -2165,7 +2322,7 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
                         <button
                           type="button"
                           onClick={() => startGame()}
-                          className="px-3 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-xs font-bold text-amber-300 transition cursor-pointer whitespace-nowrap"
+                          className="game-btn-tactile min-h-[36px] px-3 rounded-xl border-amber-500/40 text-xs font-bold text-amber-300 cursor-pointer whitespace-nowrap"
                         >
                           התחל מחדש
                         </button>
@@ -2174,7 +2331,7 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
                   </div>
 
                   {/* 60 FPS Game Canvas Container */}
-                  <div className="relative flex-1 min-h-[400px] sm:min-h-[470px] rounded-2xl overflow-hidden border border-slate-700/60 canvas-grid-bg shadow-2xl">
+                  <div className="game-canvas-bezel relative flex-1 min-h-[400px] sm:min-h-[470px] rounded-2xl overflow-hidden canvas-grid-bg">
                     <canvas
                       ref={canvasRef}
                       id="holik-game-canvas"
@@ -2188,29 +2345,58 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
                       }`}
                     />
 
+                    {/* PAUSED Overlay */}
+                    {phase === 'PAUSED' && (
+                      <div className="game-screen-enter game-overlay-backdrop absolute inset-0 flex items-center justify-center p-3.5 sm:p-5">
+                        <div className="game-overlay-dialog w-full max-w-sm rounded-2xl p-4 sm:p-6 text-center space-y-3.5 sm:space-y-4 border-sky-400/35">
+                          <h3 className="text-xl sm:text-2xl font-extrabold text-sky-300">המשחק מושהה</h3>
+                          <p className="text-xs text-slate-300">לחצו P או על המשך כדי לחזור לזירה</p>
+                          <div className="flex flex-wrap items-center justify-center gap-2.5 sm:gap-3">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                phaseRef.current = 'PLAYING';
+                                setPhase('PLAYING');
+                              }}
+                              className="game-btn-emerald px-5 sm:px-6 py-2.5 rounded-xl font-extrabold text-sm cursor-pointer whitespace-nowrap"
+                            >
+                              המשך משחק ▶
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => startGame()}
+                              className="game-btn-tactile px-4 sm:px-5 py-2.5 rounded-xl text-white font-bold text-sm cursor-pointer whitespace-nowrap"
+                            >
+                              איפוס 🔄
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
                     {/* MENU Overlay */}
                     {phase === 'MENU' && (
                       <div
                         data-testid="game-menu-overlay"
-                        className="game-screen-enter absolute inset-0 flex items-center justify-center p-5 bg-slate-950/90"
+                        className="game-screen-enter game-overlay-backdrop absolute inset-0 flex items-center justify-center p-3.5 sm:p-5"
                       >
-                        <div className="w-full max-w-md glass-panel rounded-2xl p-6 text-center space-y-4 border border-amber-500/30">
+                        <div className="game-overlay-dialog w-full max-w-md rounded-2xl p-4 sm:p-6 text-center space-y-3 sm:space-y-4">
                           <div className="space-y-1.5">
                             <p className="text-xs text-amber-300 font-semibold">
                               {gameMode === 'daily'
                                 ? `אתגר יומי (${dailyDateKey}) · ${activeMeta.badgeText}`
                                 : activeMeta.badgeText}
                             </p>
-                            <h3 className="text-2xl font-extrabold text-white">{activeMeta.title}</h3>
-                            <p className="text-sm text-slate-300 leading-relaxed">
+                            <h3 className="text-xl sm:text-2xl font-extrabold text-white">{activeMeta.title}</h3>
+                            <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
                               {activeMeta.instructions}
                             </p>
-                            <div className="rounded-xl bg-amber-500/15 border border-amber-400/35 px-3 py-2 text-xs font-extrabold text-amber-200">
+                            <div className="game-goal-strip rounded-xl px-3.5 py-2 text-xs font-extrabold text-amber-200 text-right">
                               🎯 מטרת השלב: {activeMeta.stageGoalSummary}
                             </div>
                           </div>
 
-                          <p className="text-xs text-slate-400 border-y border-slate-800 py-2.5">
+                          <p className="text-xs text-slate-400 border-y border-slate-800 py-2 sm:py-2.5">
                             {gameMode === 'daily'
                               ? 'מפת מכשולים זהה לכל השחקנים לפי תאריך · התוצאה נשמרת בטבלה היומית'
                               : activeMeta.controlsHint}
@@ -2221,7 +2407,7 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
                               id="btn-start-game"
                               type="button"
                               onClick={() => startGame()}
-                              className="amber-cta-glow w-full sm:w-auto px-6 py-2.5 rounded-xl bg-gradient-to-l from-amber-400 to-orange-500 text-slate-950 font-extrabold text-sm cursor-pointer whitespace-nowrap"
+                              className="game-btn-amber w-full sm:w-auto px-6 py-2.5 rounded-xl font-extrabold text-sm cursor-pointer whitespace-nowrap"
                             >
                               {gameMode === 'daily' ? 'התחל אתגר יומי 📅' : 'התחל משחק 🚀'}
                             </button>
@@ -2240,9 +2426,9 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
                     {phase === 'GAME_OVER' && lastRunResult && (
                       <div
                         data-testid="game-over-overlay"
-                        className="game-screen-enter absolute inset-0 flex items-center justify-center p-5 bg-slate-950/92"
+                        className="game-screen-enter game-overlay-backdrop absolute inset-0 flex items-center justify-center p-3.5 sm:p-5"
                       >
-                        <div className="w-full max-w-md glass-panel rounded-2xl p-6 text-center space-y-4 border border-amber-400/45">
+                        <div className="game-overlay-dialog w-full max-w-md rounded-2xl p-4 sm:p-6 text-center space-y-3.5 sm:space-y-4 border-amber-400/45">
                           <div className="space-y-1">
                             {lastRunResult.isNewRecord ? (
                               <p className="text-sm font-extrabold text-amber-300">
@@ -2280,7 +2466,7 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
                               id="btn-play-again"
                               type="button"
                               onClick={() => startGame()}
-                              className="amber-cta-glow px-5 py-2.5 rounded-xl bg-gradient-to-l from-amber-400 to-orange-500 text-slate-950 font-extrabold text-sm cursor-pointer whitespace-nowrap"
+                              className="game-btn-amber px-5 py-2.5 rounded-xl font-extrabold text-sm cursor-pointer whitespace-nowrap"
                             >
                               שחק שוב 🔄
                             </button>
@@ -2290,7 +2476,7 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
                               onClick={() =>
                                 void handleShareScore(selectedGame, lastRunResult.score, lastRunResult.mode)
                               }
-                              className="px-5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-amber-500/40 text-amber-200 font-bold text-sm transition cursor-pointer whitespace-nowrap"
+                              className="game-btn-tactile px-5 py-2.5 rounded-xl border-amber-500/40 text-amber-200 font-bold text-sm cursor-pointer whitespace-nowrap"
                             >
                               שתף שיא 🏆
                             </button>
@@ -2307,9 +2493,22 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
                   onScoreChange={(score, level) => recordExternalRun('minecraft', score, level, false)}
                   onRunFinished={(score, level) => recordExternalRun('minecraft', score, level, true)}
                 />
+              ) : TWO_PLAYER_ID_SET.has(enteredGame) ? (
+                <TwoPlayerGames
+                  gameId={enteredGame as TwoPlayerGameId}
+                  activeHolik={activeHolik}
+                  onEarnStageKlonks={(clearedLevel) => handleStageCleared(enteredGame, clearedLevel)}
+                  onRunFinished={(score, level) => recordExternalRun(enteredGame, score, level, true)}
+                  onScoreTick={(score, level) => recordExternalRun(enteredGame, score, level, false)}
+                />
               ) : (
                 <MiniArcadeGames
-                  gameId={enteredGame}
+                  gameId={
+                    enteredGame as Exclude<
+                      HolikGameId,
+                      'minecraft' | 'portal' | 'catcher' | 'slingshot' | TwoPlayerGameId
+                    >
+                  }
                   activeHolik={activeHolik}
                   onEarnStageKlonks={(clearedLevel) => handleStageCleared(enteredGame, clearedLevel)}
                   onRunFinished={(score, level) => recordExternalRun(enteredGame, score, level, true)}
@@ -2323,15 +2522,15 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
           {/* 4-Game Side Switcher right beside the active game */}
           <div
             data-testid="side-more-games"
-            className="glass-panel rounded-2xl p-4 border border-indigo-400/35 space-y-3"
+            className="game-arena-shell rounded-2xl p-4 border-indigo-400/35 space-y-3"
           >
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between border-b border-slate-800/80 pb-2">
               <h3 className="text-sm font-extrabold text-indigo-200 flex items-center gap-1.5">
                 <span>✨ עוד משחקים</span>
               </h3>
               <span className="text-[11px] font-mono-tech text-slate-400">4 משחקים</span>
             </div>
-            <div className="grid grid-cols-2 gap-2.5">
+            <div className="grid grid-cols-2 gap-3">
               {getSideMoreGames(enteredGame, GAME_CATALOG, EXTRA_4_GAMES).map((item) => {
                 const hasBoost = getHolikAbilitiesForGame(activeHolik, item.id).length > 0;
                 const best = currentBoards[item.id]?.bestScore ?? 0;
@@ -2341,20 +2540,22 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
                     id={`side-game-card-${item.id}`}
                     type="button"
                     onClick={() => handleEnterGame(item.id)}
-                    className="group relative rounded-xl border border-slate-800 hover:border-indigo-400/70 bg-slate-900/90 hover:bg-slate-800/90 p-2.5 flex flex-col items-center text-center gap-1.5 transition cursor-pointer"
+                    className="group game-tile-side relative rounded-xl p-3 flex flex-col items-center text-center gap-2 cursor-pointer"
                   >
                     {hasBoost && (
                       <span
                         title="החוליק שלך נותן בונוס במשחק הזה!"
-                        className="absolute top-1.5 right-1.5 text-[10px] font-bold text-emerald-300"
+                        className="absolute top-2 right-2 text-[10px] font-bold text-emerald-300"
                       >
                         ⚡
                       </span>
                     )}
-                    <GameIcon
-                      gameId={item.id}
-                      className="w-10 h-10 transition-transform group-hover:scale-110"
-                    />
+                    <div className="game-icon-pedestal p-2 rounded-xl">
+                      <GameIcon
+                        gameId={item.id}
+                        className="w-9 h-9 transition-transform group-hover:scale-110"
+                      />
+                    </div>
                     <div className="w-full space-y-0.5">
                       <div className="text-xs font-extrabold text-white truncate">{item.title}</div>
                       <div className="text-[10px] font-mono-tech tabular-nums text-amber-300/90">
@@ -2369,7 +2570,7 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
 
           <div
             data-testid={gameMode === 'daily' ? 'daily-leaderboard-panel' : 'classic-leaderboard-panel'}
-            className="glass-panel rounded-2xl p-5 flex flex-col gap-4 flex-1"
+            className="leaderboard-panel rounded-2xl p-5 flex flex-col gap-4 flex-1"
           >
             <div className="flex items-start justify-between gap-3">
               <div>
@@ -2388,7 +2589,7 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
                 id="btn-share-leaderboard"
                 type="button"
                 onClick={() => void handleShareScore(selectedGame, activeBoard.bestScore, gameMode)}
-                className="px-3.5 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/45 text-amber-200 text-xs font-bold transition cursor-pointer whitespace-nowrap shrink-0"
+                className="game-btn-tactile min-h-[36px] px-3.5 py-1.5 rounded-xl border-amber-500/45 text-amber-200 text-xs font-bold cursor-pointer whitespace-nowrap shrink-0"
               >
                 שתף שיא 🏆
               </button>
@@ -2414,7 +2615,7 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
                     }
                   }}
                   placeholder="חוקר חוליקים"
-                  className="w-full px-3 py-1.5 rounded-xl bg-slate-900/90 border border-slate-700 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-amber-400"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-950/90 border border-slate-700 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-amber-400"
                 />
               </div>
             )}
@@ -2455,10 +2656,22 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
                 {activeBoard.topRuns.map((run, idx) => (
                   <li
                     key={`${run.score}-${run.level}-${run.playerName ?? idx}-${idx}`}
-                    className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-900/75 border border-slate-800/80 text-xs"
+                    className={`leaderboard-row flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-xs ${
+                      idx === 0 ? 'leaderboard-row-top' : ''
+                    }`}
                   >
                     <div className="flex items-center gap-2 min-w-0">
-                      <span className="font-mono-tech tabular-nums font-bold text-amber-300 w-5 shrink-0">
+                      <span
+                        className={`font-mono-tech tabular-nums font-extrabold w-5 shrink-0 ${
+                          idx === 0
+                            ? 'text-amber-300'
+                            : idx === 1
+                              ? 'text-slate-200'
+                              : idx === 2
+                                ? 'text-orange-300'
+                                : 'text-slate-400'
+                        }`}
+                      >
                         #{idx + 1}
                       </span>
                       {run.playerName && (

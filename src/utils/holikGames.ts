@@ -33,6 +33,7 @@ export interface GameCatalogItem {
   controlsHint: string;
   accentHex: string;
   isExtra?: boolean;
+  isTwoPlayer?: boolean;
 }
 
 export const HOLIK_GAMES_STORAGE_KEY = 'holik_games_leaderboard_v2';
@@ -242,10 +243,61 @@ export const GAME_CATALOG: GameCatalogItem[] = [
     accentHex: '#f59e0b',
     isExtra: true,
   },
+
+  // 4 Two-Player Games (Local 2P + Optional Smart Bot)
+  {
+    id: 'duel_hockey',
+    title: 'הוקי אוויר זוגי',
+    subtitle: 'דו־קרב הוקי ניאון 1v1 עם מהירות מכת מחבט ואפשרות לבוט חכם',
+    badgeText: '2 שחקנים · 1v1',
+    stageGoalSummary: 'הבקיעו 5 שערים ליריב כדי לנצח בסיבוב ולזכות בקלונקים',
+    instructions:
+      'שחקן 1 (זהב) שולט בצד שמאל עם WASD או גרירה שמאלית, ושחקן 2 (ציאן) בצד ימין עם החצים, גרירה ימנית או מול הבוט.',
+    controlsHint: 'שחקן 1: WASD/עכבר שמאל · שחקן 2: חצים/עכבר ימין · P השהיה',
+    accentHex: '#06b6d4',
+    isTwoPlayer: true,
+  },
+  {
+    id: 'duel_pong',
+    title: 'פינג־פונג לשניים',
+    subtitle: 'ראלי לייזר סוחף לשניים עם כוחות מיוחדים במרכז הזירה',
+    badgeText: '2 שחקנים · ראלי',
+    stageGoalSummary: 'הגיעו ל־6 נקודות מול היריב כדי להשלים סיבוב ולזכות בקלונקים',
+    instructions:
+      'הדפו את כדור האנרגיה עם סיבוב קצה המחבט ופגעו באורבי כוח במרכז כדי להרחיב מחבט או להאיץ!',
+    controlsHint: 'שחקן 1: W/S · שחקן 2: חץ למעלה/למטה (או גרירה בשני חצאי המסך)',
+    accentHex: '#a855f7',
+    isTwoPlayer: true,
+  },
+  {
+    id: 'duel_tanks',
+    title: 'קרב טנקי החוליק',
+    subtitle: 'זירת טנקים 1v1 עם יריות קופצות מקירות, מגנים וארגזי חיזוק',
+    badgeText: '2 שחקנים · קרב',
+    stageGoalSummary: 'השמידו את טנק היריב 3 פעמים בעזרת יריות פלזמה קופצות כדי לזכות בסיבוב',
+    instructions:
+      'תמרנו בין מחסומי האנרגיה, אספו מגן או ירי כפול, וירו פגזי פלזמה שניתזים מהקירות!',
+    controlsHint: 'שחקן 1: WASD + רווח/F · שחקן 2: חצים + Enter/Shift (או בוט חכם)',
+    accentHex: '#f43f5e',
+    isTwoPlayer: true,
+  },
+  {
+    id: 'coop_collect',
+    title: 'מירוץ האספנים 2P',
+    subtitle: 'קרב איסוף כוכבים לשניים — התחמקו ממערבולות וצברו הכי הרבה כוכבים',
+    badgeText: '2 שחקנים · מירוץ',
+    stageGoalSummary: 'אספו 15 כוכבי קלונק לפני הזמן או לפני השחקן השני כדי לעלות שלב',
+    instructions:
+      'רוצו בזירה הקוסמית, אספו כוכבי זהב (+1) וקריסטלים סגולים (+3), והיזהרו ממערבולות צל!',
+    controlsHint: 'שחקן 1: WASD · שחקן 2: חצים (או גרירה בחצאי המסך)',
+    accentHex: '#10b981',
+    isTwoPlayer: true,
+  },
 ];
 
-export const MAIN_15_GAMES = GAME_CATALOG.filter((g) => !g.isExtra);
+export const MAIN_15_GAMES = GAME_CATALOG.filter((g) => !g.isExtra && !g.isTwoPlayer);
 export const EXTRA_4_GAMES = GAME_CATALOG.filter((g) => Boolean(g.isExtra));
+export const TWO_PLAYER_GAMES = GAME_CATALOG.filter((g) => Boolean(g.isTwoPlayer));
 
 export function getDailyChallengeDateKey(now: Date = new Date()): string {
   return now.toISOString().slice(0, 10);
