@@ -1695,6 +1695,7 @@ export const MinecraftHolikGame: React.FC<MinecraftHolikGameProps> = ({
     window.addEventListener('pointerup', onPointerUp);
     canvas.addEventListener('contextmenu', onContextMenu);
 
+    let resizeRafId = 0;
     const handleResize = () => {
       const w = Math.max(300, container.clientWidth);
       const h = Math.max(300, container.clientHeight);
@@ -1702,7 +1703,14 @@ export const MinecraftHolikGame: React.FC<MinecraftHolikGameProps> = ({
       camera.updateProjectionMatrix();
       renderer.setSize(w, h, false);
     };
-    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(handleResize) : null;
+    const scheduleResize = () => {
+      if (resizeRafId) return;
+      resizeRafId = requestAnimationFrame(() => {
+        resizeRafId = 0;
+        if (!disposed) handleResize();
+      });
+    };
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(scheduleResize) : null;
     ro?.observe(container);
 
     let animId = 0;
@@ -2084,6 +2092,7 @@ export const MinecraftHolikGame: React.FC<MinecraftHolikGameProps> = ({
     return () => {
       disposed = true;
       cancelAnimationFrame(animId);
+      if (resizeRafId) cancelAnimationFrame(resizeRafId);
       ro?.disconnect();
       canvas.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('pointermove', onPointerMove);

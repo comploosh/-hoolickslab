@@ -121,20 +121,33 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
       const w = Math.max(280, Math.floor(rect.width));
       const h = Math.max(320, Math.floor(rect.height));
       stageSizeRef.current = { width: w, height: h };
-      canvas.width = Math.round(w * dpr);
-      canvas.height = Math.round(h * dpr);
+      const targetW = Math.round(w * dpr);
+      const targetH = Math.round(h * dpr);
+      if (canvas.width !== targetW || canvas.height !== targetH) {
+        canvas.width = targetW;
+        canvas.height = targetH;
+      }
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    };
+
+    let resizeRafId = 0;
+    const scheduleResize = () => {
+      if (resizeRafId) return;
+      resizeRafId = requestAnimationFrame(() => {
+        resizeRafId = 0;
+        resizeCanvas();
+      });
     };
 
     resizeCanvas();
     const ro =
       typeof ResizeObserver !== 'undefined' && canvas.parentElement
-        ? new ResizeObserver(resizeCanvas)
+        ? new ResizeObserver(scheduleResize)
         : null;
     if (ro && canvas.parentElement) {
       ro.observe(canvas.parentElement);
     }
-    window.addEventListener('resize', resizeCanvas);
+    window.addEventListener('resize', scheduleResize);
 
     let animId = 0;
     let lastTime = performance.now();
@@ -380,8 +393,9 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
 
     return () => {
       cancelAnimationFrame(animId);
+      if (resizeRafId) cancelAnimationFrame(resizeRafId);
       ro?.disconnect();
-      window.removeEventListener('resize', resizeCanvas);
+      window.removeEventListener('resize', scheduleResize);
     };
   }, [visible, particlesRef, stageSizeRef, energyPulseUntilRef]);
 

@@ -544,7 +544,7 @@ app.post('/api/auth/logout', (req, res) => {
 app.post('/api/user/reward', rewardRateLimit, (req, res) => {
   const token = extractBearer(req);
   if (!token) {
-    res.status(401).json({ ok: false, message: 'נדרשת התחברות.' });
+    res.status(401).json({ ok: false, reason: 'INVALID_TOKEN', message: 'נדרשת התחברות.' });
     return;
   }
   const { gameId, clearedLevel } = (req.body ?? {}) as { gameId?: HolikGameId; clearedLevel?: number };
@@ -555,7 +555,11 @@ app.post('/api/user/reward', rewardRateLimit, (req, res) => {
     extractUserSeal(req)
   );
   if (!result.ok) {
-    res.status(result.status).json({ ok: false, message: result.message });
+    res.status(result.status).json({
+      ok: false,
+      ...(result.status === 401 ? { reason: 'INVALID_TOKEN' } : {}),
+      message: result.message,
+    });
     return;
   }
   res.json(result);
@@ -564,13 +568,17 @@ app.post('/api/user/reward', rewardRateLimit, (req, res) => {
 app.post('/api/user/buy-holik', (req, res) => {
   const token = extractBearer(req);
   if (!token) {
-    res.status(401).json({ ok: false, message: 'נדרשת התחברות.' });
+    res.status(401).json({ ok: false, reason: 'INVALID_TOKEN', message: 'נדרשת התחברות.' });
     return;
   }
   const { holikId } = (req.body ?? {}) as { holikId?: string };
   const result = buyHolikForUser(token, typeof holikId === 'string' ? holikId : '', extractUserSeal(req));
   if (!result.ok) {
-    res.status(result.status).json({ ok: false, message: result.message });
+    res.status(result.status).json({
+      ok: false,
+      ...(result.status === 401 ? { reason: 'INVALID_TOKEN' } : {}),
+      message: result.message,
+    });
     return;
   }
   res.json(result);
@@ -579,13 +587,17 @@ app.post('/api/user/buy-holik', (req, res) => {
 app.post('/api/user/equip-holik', (req, res) => {
   const token = extractBearer(req);
   if (!token) {
-    res.status(401).json({ ok: false, message: 'נדרשת התחברות.' });
+    res.status(401).json({ ok: false, reason: 'INVALID_TOKEN', message: 'נדרשת התחברות.' });
     return;
   }
   const { holikId } = (req.body ?? {}) as { holikId?: string };
   const result = equipHolikForUser(token, typeof holikId === 'string' ? holikId : '', extractUserSeal(req));
   if (!result.ok) {
-    res.status(result.status).json({ ok: false, message: result.message });
+    res.status(result.status).json({
+      ok: false,
+      ...(result.status === 401 ? { reason: 'INVALID_TOKEN' } : {}),
+      message: result.message,
+    });
     return;
   }
   res.json(result);

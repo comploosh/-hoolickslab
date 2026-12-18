@@ -69,15 +69,24 @@ export const MicroscopePanel: React.FC<MicroscopePanelProps> = ({
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     };
 
+    let resizeRafId = 0;
+    const scheduleUpdateSize = () => {
+      if (resizeRafId) return;
+      resizeRafId = requestAnimationFrame(() => {
+        resizeRafId = 0;
+        updateSize();
+      });
+    };
+
     updateSize();
     const ro =
       typeof ResizeObserver !== 'undefined' && canvas.parentElement
-        ? new ResizeObserver(updateSize)
+        ? new ResizeObserver(scheduleUpdateSize)
         : null;
     if (ro && canvas.parentElement) {
       ro.observe(canvas.parentElement);
     }
-    window.addEventListener('resize', updateSize);
+    window.addEventListener('resize', scheduleUpdateSize);
 
     const render = () => {
       if (stageW > 0 && stageH > 0) {
@@ -611,8 +620,9 @@ export const MicroscopePanel: React.FC<MicroscopePanelProps> = ({
     animId = requestAnimationFrame(render);
     return () => {
       cancelAnimationFrame(animId);
+      if (resizeRafId) cancelAnimationFrame(resizeRafId);
       ro?.disconnect();
-      window.removeEventListener('resize', updateSize);
+      window.removeEventListener('resize', scheduleUpdateSize);
     };
   }, [particlesRef, selectedHolikId, zoom, creaturesMode, speciesInfo.accentColor]);
 

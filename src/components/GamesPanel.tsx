@@ -659,8 +659,12 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
       const w = Math.max(300, Math.floor(rect.width));
       const h = Math.max(360, Math.floor(rect.height));
       stageSizeRef.current = { width: w, height: h };
-      canvas.width = Math.round(w * dpr);
-      canvas.height = Math.round(h * dpr);
+      const targetW = Math.round(w * dpr);
+      const targetH = Math.round(h * dpr);
+      if (canvas.width !== targetW || canvas.height !== targetH) {
+        canvas.width = targetW;
+        canvas.height = targetH;
+      }
       const ctx = canvas.getContext('2d');
       if (ctx) {
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -672,14 +676,24 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
       );
     };
 
+    let resizeRafId = 0;
+    const scheduleResize = () => {
+      if (resizeRafId) return;
+      resizeRafId = requestAnimationFrame(() => {
+        resizeRafId = 0;
+        resize();
+      });
+    };
+
     resize();
-    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(resize) : null;
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(scheduleResize) : null;
     ro?.observe(canvas.parentElement);
-    window.addEventListener('resize', resize);
+    window.addEventListener('resize', scheduleResize);
 
     return () => {
+      if (resizeRafId) cancelAnimationFrame(resizeRafId);
       ro?.disconnect();
-      window.removeEventListener('resize', resize);
+      window.removeEventListener('resize', scheduleResize);
     };
   }, [enteredGame, selectedGame]);
 
@@ -920,6 +934,7 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
         const allWalls = [...eng.staticWalls, ...eng.barriers];
         for (let i = eng.portalHoliks.length - 1; i >= 0; i--) {
           const h = eng.portalHoliks[i];
+          if (!h) continue;
           h.vy += 0.14 * dt;
           h.x += h.vx * dt;
           h.y += h.vy * dt;
@@ -1026,6 +1041,7 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
               setupPortalLevel(eng.level, width, height, mode);
               playTone(880, 0.16, 'triangle', 0.07);
               handleStageClearedRef.current('portal', clearedStage);
+              break;
             }
             continue;
           }
@@ -1111,6 +1127,7 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
 
         for (let i = eng.drops.length - 1; i >= 0; i--) {
           const d = eng.drops[i];
+          if (!d) continue;
           d.wobblePhase += 0.06 * dt;
           if (d.kind === 'cyan') {
             d.vx += Math.sin(d.wobblePhase) * 0.14 * dt;
@@ -1480,6 +1497,7 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
       // ================= SHARED FX =================
       for (let s = eng.sparks.length - 1; s >= 0; s--) {
         const sp = eng.sparks[s];
+        if (!sp) continue;
         sp.x += sp.vx * dt;
         sp.y += sp.vy * dt;
         sp.vy += 0.05 * dt;
@@ -1499,6 +1517,7 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
 
       for (let n = eng.notices.length - 1; n >= 0; n--) {
         const nt = eng.notices[n];
+        if (!nt) continue;
         nt.y += nt.vy * dt;
         nt.alpha -= 0.018 * dt;
         if (nt.alpha <= 0) {

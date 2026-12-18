@@ -328,6 +328,30 @@ async function performAsyncAtomicWrite(payload: string): Promise<void> {
   }
 }
 
+function writeDbSyncImmediate(store: IndexedStore): void {
+  const dir = getWritableDataDir();
+  if (!dir) return;
+  const dbFile = path.join(dir, 'db.json');
+  const bakFile = path.join(dir, 'db.bak.json');
+  const tmpFile = `${dbFile}.${process.pid}.sync.tmp`;
+  try {
+    if (totalWritesCount % 5 === 0 && fs.existsSync(dbFile)) {
+      fs.copyFileSync(dbFile, bakFile);
+    }
+    fs.writeFileSync(tmpFile, serializeCompactDb(store), 'utf8');
+    fs.renameSync(tmpFile, dbFile);
+    totalWritesCount += 1;
+    dirtyFlag = false;
+  } catch {
+    try {
+      if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile);
+    } catch {
+      // Ignore cleanup error
+    }
+    resolvedDataDir = null;
+  }
+}
+
 function commitStore(store: IndexedStore, urgent: boolean): void {
   dirtyFlag = true;
   if (urgent) {
@@ -335,15 +359,7 @@ function commitStore(store: IndexedStore, urgent: boolean): void {
       clearTimeout(flushTimer);
       flushTimer = null;
     }
-    dirtyFlag = false;
-    const payload = serializeCompactDb(store);
-    pendingAsyncWritesCount += 1;
-    flushChain = flushChain
-      .then(() => performAsyncAtomicWrite(payload))
-      .catch(() => {})
-      .finally(() => {
-        pendingAsyncWritesCount = Math.max(0, pendingAsyncWritesCount - 1);
-      });
+    writeDbSyncImmediate(store);
     return;
   }
 

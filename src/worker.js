@@ -10,6 +10,7 @@ const MAX_SESSIONS_STORED = 600;
 const DB_KEY = 'holik_db_v1';
 const DB_BACKUP_KEY = 'holik_db_v1_bak';
 const USER_BACKUP_PREFIX = 'holik_user_v1:';
+const TOKEN_KV_PREFIX = 'holik_tok_v1:';
 
 function getShopHolikPrice(holikId) {
   const m = /^holik_(\d+)$/.exec(String(holikId || ''));
@@ -237,6 +238,46 @@ function pruneDbInPlace(db) {
   }
 }
 
+async function sha256Hex(text) {
+  const bytes = new TextEncoder().encode(String(text || ''));
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function persistWorkerTokenShard(env, token, record, ctx = null) {
+  const kv = env?.HOLIK_KV && typeof env.HOLIK_KV.put === 'function' ? env.HOLIK_KV : null;
+  if (!kv || !token) return;
+  try {
+    const tokKey = `${TOKEN_KV_PREFIX}${await sha256Hex(token)}`;
+    const op = kv.put(tokKey, JSON.stringify(record), {
+      expirationTtl: Math.floor(USER_TOKEN_TTL_MS / 1000),
+    }).catch(() => {});
+    if (ctx && typeof ctx.waitUntil === 'function') {
+      ctx.waitUntil(op);
+    } else {
+      await op;
+    }
+  } catch {
+    // Non-fatal shard backup failure
+  }
+}
+
+async function deleteWorkerTokenShard(env, token, ctx = null) {
+  const kv = env?.HOLIK_KV && typeof env.HOLIK_KV.delete === 'function' ? env.HOLIK_KV : null;
+  if (!kv || !token) return;
+  try {
+    const tokKey = `${TOKEN_KV_PREFIX}${await sha256Hex(token)}`;
+    const op = kv.delete(tokKey).catch(() => {});
+    if (ctx && typeof ctx.waitUntil === 'function') {
+      ctx.waitUntil(op);
+    } else {
+      await op;
+    }
+  } catch {
+    // Ignore KV delete error
+  }
+}
+
 async function resolveWorkerUserToken(env, db, token) {
   if (!token) return null;
   const now = Date.now();
@@ -261,6 +302,19 @@ async function resolveWorkerUserToken(env, db, token) {
     if (isDeleted(persisted.userId)) return null;
     memTokens.set(token, persisted);
     return persisted;
+  }
+  if (env?.HOLIK_KV && typeof env.HOLIK_KV.get === 'function') {
+    try {
+      const shard = await env.HOLIK_KV.get(`${TOKEN_KV_PREFIX}${await sha256Hex(token)}`, 'json');
+      if (shard && shard.userId && shard.sessionId && typeof shard.expiresAt === 'number') {
+        if (now <= shard.expiresAt && !isDeleted(shard.userId)) {
+          memTokens.set(token, shard);
+          return shard;
+        }
+      }
+    } catch {
+      // Fall through to stateless signature check
+    }
   }
   const signed = await verifyEdgePayload(env, token);
   if (!signed || !signed.uid || !signed.sid || typeof signed.exp !== 'number') return null;
@@ -1104,6 +1158,7 @@ export default {
       db.activeTokens = db.activeTokens || {};
       db.activeTokens[userToken] = tokenRecord;
       await saveWorkerDb(env, db, { ctx, includeBackup: true, touchUser: user });
+      await persistWorkerTokenShard(env, userToken, tokenRecord, ctx);
       const pubUser = toPublicUser(user);
       const userSeal = await createWorkerUserSeal(env, pubUser);
       return jsonResponse({ ok: true, userToken, userSeal, sessionId: session.id, user: pubUser }, 201);
@@ -1159,6 +1214,7 @@ export default {
       db.activeTokens = db.activeTokens || {};
       db.activeTokens[userToken] = tokenRecord;
       await saveWorkerDb(env, db, { ctx, includeBackup: true, touchUser: user });
+      await persistWorkerTokenShard(env, userToken, tokenRecord, ctx);
       const pubUser = toPublicUser(user);
       const userSeal = await createWorkerUserSeal(env, pubUser);
       return jsonResponse({ ok: true, userToken, userSeal, sessionId: session.id, user: pubUser });
@@ -1174,44 +1230,63 @@ export default {
       const { user, deleted, mutated } = await findOrRestoreWorkerUser(env, db, info, seal);
       if (deleted) return jsonResponse({ ok: false, reason: 'USER_DELETED' }, 401);
       if (!user) return jsonResponse({ ok: true, ephemeralSync: true });
-      let session =
+      const nowMs = Date.now();
+      const nowIso = new Date(nowMs).toISOString();
+      const existingSession =
         isolateCache.db === db
           ? isolateCache.sessionsById.get(info.sessionId)
           : db.sessions.find((s) => s.id === info.sessionId);
-      const nowMs = Date.now();
-      const nowIso = new Date(nowMs).toISOString();
-      let createdSession = false;
+      const createdSession = !existingSession;
+      const lastKvWrite = heartbeatKvWriteTracker.get(info.sessionId) || 0;
+      const shouldPersistKv = mutated || createdSession || nowMs - lastKvWrite >= HEARTBEAT_KV_WRITE_INTERVAL_MS;
+
+      let activeDb = db;
+      let activeUser = user;
+      let session = existingSession;
+
+      if (shouldPersistKv) {
+        heartbeatKvWriteTracker.set(info.sessionId, nowMs);
+        if (heartbeatKvWriteTracker.size > 2000) heartbeatKvWriteTracker.clear();
+        const freshDb = await loadWorkerDb(env, { forceFresh: true });
+        const freshRes = await findOrRestoreWorkerUser(env, freshDb, info, seal);
+        if (freshRes.deleted) return jsonResponse({ ok: false, reason: 'USER_DELETED' }, 401);
+        if (freshRes.user) {
+          activeDb = freshDb;
+          activeUser = freshRes.user;
+          session =
+            isolateCache.db === activeDb
+              ? isolateCache.sessionsById.get(info.sessionId)
+              : activeDb.sessions.find((s) => s.id === info.sessionId);
+        }
+      }
+
       if (!session) {
-        createdSession = true;
         session = {
           id: info.sessionId,
-          userId: user.id,
-          username: user.username,
+          userId: activeUser.id,
+          username: activeUser.username,
           loginAt: nowIso,
           lastSeenAt: nowIso,
           logoutAt: null,
           durationSeconds: 0,
           isActive: true,
         };
-        db.sessions.unshift(session);
-        if (isolateCache.db === db) isolateCache.sessionsById.set(session.id, session);
+        activeDb.sessions.unshift(session);
+        if (isolateCache.db === activeDb) isolateCache.sessionsById.set(session.id, session);
       }
       session.lastSeenAt = nowIso;
       session.isActive = true;
       session.durationSeconds = Math.max(0, Math.round((nowMs - new Date(session.loginAt).getTime()) / 1000));
 
-      const lastKvWrite = heartbeatKvWriteTracker.get(info.sessionId) || 0;
-      if (mutated || createdSession || nowMs - lastKvWrite >= HEARTBEAT_KV_WRITE_INTERVAL_MS) {
-        heartbeatKvWriteTracker.set(info.sessionId, nowMs);
-        if (heartbeatKvWriteTracker.size > 2000) heartbeatKvWriteTracker.clear();
-        await saveWorkerDb(env, db, {
+      if (shouldPersistKv) {
+        await saveWorkerDb(env, activeDb, {
           ctx,
           background: Boolean(ctx && typeof ctx.waitUntil === 'function'),
-          touchUser: mutated ? user : null,
+          touchUser: mutated ? activeUser : null,
         });
       }
 
-      const pubUser = toPublicUser(user);
+      const pubUser = toPublicUser(activeUser);
       const userSeal = await createWorkerUserSeal(env, pubUser);
       return jsonResponse({ ok: true, user: pubUser, userSeal });
     }
@@ -1223,6 +1298,7 @@ export default {
       const info = await resolveWorkerUserToken(env, db, token);
       memTokens.delete(token);
       if (db.activeTokens) delete db.activeTokens[token];
+      await deleteWorkerTokenShard(env, token, ctx);
       if (info) {
         heartbeatKvWriteTracker.delete(info.sessionId);
         const session =
@@ -1254,9 +1330,14 @@ export default {
       const body = await request.json().catch(() => ({}));
       const db = await loadWorkerDb(env, { forceFresh: true });
       const info = await resolveWorkerUserToken(env, db, token);
-      if (!info) return jsonResponse({ ok: false, message: 'נדרשת התחברות.' }, 401);
+      if (!info) return jsonResponse({ ok: false, reason: 'INVALID_TOKEN', message: 'נדרשת התחברות.' }, 401);
       const { user, deleted } = await findOrRestoreWorkerUser(env, db, info, extractWorkerUserSeal(request, body));
-      if (deleted || !user) return jsonResponse({ ok: false, message: 'המשתמש לא נמצא.' }, 401);
+      if (deleted || !user) {
+        return jsonResponse(
+          { ok: false, reason: deleted ? 'USER_DELETED' : 'INVALID_TOKEN', message: 'המשתמש לא נמצא.' },
+          401
+        );
+      }
       const rawLevel = Number(body.clearedLevel || 1);
       const level = Math.min(10000, Math.max(1, Math.floor(Number.isFinite(rawLevel) ? rawLevel : 1)));
       const rawBonus = Number(body.klonkBonusPct || 0);
@@ -1275,12 +1356,17 @@ export default {
       const body = await request.json().catch(() => ({}));
       const db = await loadWorkerDb(env, { forceFresh: true });
       const info = await resolveWorkerUserToken(env, db, token);
-      if (!info) return jsonResponse({ ok: false, message: 'נדרשת התחברות.' }, 401);
+      if (!info) return jsonResponse({ ok: false, reason: 'INVALID_TOKEN', message: 'נדרשת התחברות.' }, 401);
       const holikId = String(body.holikId || '');
       const price = getShopHolikPrice(holikId);
       if (price === null) return jsonResponse({ ok: false, message: 'חוליק לא נמצא בחנות.' }, 404);
       const { user, deleted } = await findOrRestoreWorkerUser(env, db, info, extractWorkerUserSeal(request, body));
-      if (deleted || !user) return jsonResponse({ ok: false }, 401);
+      if (deleted || !user) {
+        return jsonResponse(
+          { ok: false, reason: deleted ? 'USER_DELETED' : 'INVALID_TOKEN', message: 'נדרשת התחברות.' },
+          401
+        );
+      }
       if (user.unlockedHolikIds.includes(holikId)) {
         return jsonResponse({ ok: false, message: 'החוליק כבר בתיבה.' }, 400);
       }
@@ -1301,10 +1387,16 @@ export default {
       const body = await request.json().catch(() => ({}));
       const db = await loadWorkerDb(env, { forceFresh: true });
       const info = await resolveWorkerUserToken(env, db, token);
-      if (!info) return jsonResponse({ ok: false, message: 'נדרשת התחברות.' }, 401);
+      if (!info) return jsonResponse({ ok: false, reason: 'INVALID_TOKEN', message: 'נדרשת התחברות.' }, 401);
       const holikId = String(body.holikId || '');
       const { user, deleted } = await findOrRestoreWorkerUser(env, db, info, extractWorkerUserSeal(request, body));
-      if (deleted || !user || !user.unlockedHolikIds.includes(holikId)) {
+      if (deleted || !user) {
+        return jsonResponse(
+          { ok: false, reason: deleted ? 'USER_DELETED' : 'INVALID_TOKEN', message: 'נדרשת התחברות.' },
+          401
+        );
+      }
+      if (!user.unlockedHolikIds.includes(holikId)) {
         return jsonResponse({ ok: false, message: 'אין הרשאה.' }, 403);
       }
       user.activeHolikId = holikId;

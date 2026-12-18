@@ -4,12 +4,18 @@ import type { SiteUser } from '../types/holik';
 import { HolikAvatar } from './HolikAvatar';
 
 interface AuthGateScreenProps {
+  initialUsername?: string;
+  sessionNotice?: string | null;
   onAuthenticated: (user: SiteUser, userToken: string, userSeal?: string) => void;
 }
 
-export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({ onAuthenticated }) => {
+export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
+  initialUsername = '',
+  sessionNotice = null,
+  onAuthenticated,
+}) => {
   const [mode, setMode] = useState<'login' | 'register'>('login');
-  const [username, setUsername] = useState('');
+  const [username, setUsername] = useState(initialUsername);
   const [password, setPassword] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -110,6 +116,16 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({ onAuthenticated 
             הרשמה חדשה
           </button>
         </div>
+
+        {sessionNotice && !errorMsg && (
+          <div
+            role="status"
+            data-testid="auth-session-notice"
+            className="rounded-xl border border-amber-500/45 bg-amber-950/60 px-3.5 py-2.5 text-xs text-amber-200 leading-relaxed"
+          >
+            {sessionNotice}
+          </div>
+        )}
 
         {errorMsg && (
           <div

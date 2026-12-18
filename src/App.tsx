@@ -133,10 +133,19 @@ export default function App() {
     () => initialSessionRef.current?.userSeal ?? null
   );
   const authEpochRef = useRef(0);
+  const userTokenRef = useRef<string | null>(userToken);
   const userSealRef = useRef<string | null>(userSeal);
   const currentUserRef = useRef<SiteUser | null>(currentUser);
   const userMutationSeqRef = useRef(0);
   const userMutationQueueRef = useRef<Promise<unknown>>(Promise.resolve());
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
+  const [lastAuthUsername, setLastAuthUsername] = useState<string>(
+    () => initialSessionRef.current?.user.username ?? ''
+  );
+
+  useEffect(() => {
+    userTokenRef.current = userToken;
+  }, [userToken]);
 
   useEffect(() => {
     userSealRef.current = userSeal;
@@ -257,16 +266,36 @@ export default function App() {
     }
   }, [currentUser, userToken, userSeal]);
 
-  // Session heartbeat for online presence & duration tracking (never logs user out on transient errors/restarts)
+  const invalidateLocalAuthSession = useCallback((notice: string) => {
+    const prevName = currentUserRef.current?.username;
+    if (prevName) setLastAuthUsername(prevName);
+    authEpochRef.current += 1;
+    userMutationSeqRef.current += 1;
+    saveStoredAuthSession(null);
+    currentUserRef.current = null;
+    userTokenRef.current = null;
+    userSealRef.current = null;
+    setCurrentUser(null);
+    setUserToken(null);
+    setUserSeal(null);
+    setIsChestOpen(false);
+    setIsShopOpen(false);
+    setAuthNotice(notice);
+  }, []);
+
+  // Session heartbeat for online presence & duration tracking (never logs user out on transient network/5xx drops)
   useEffect(() => {
     if (!userToken) return;
     const epoch = authEpochRef.current;
 
     const sendHeartbeat = () => {
+      const activeToken = userTokenRef.current || userToken;
+      if (!activeToken) return;
       const seqAtStart = userMutationSeqRef.current;
       const sealAtStart = userSealRef.current;
       const headers: Record<string, string> = {
-        Authorization: `Bearer ${userToken}`,
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${activeToken}`,
       };
       if (sealAtStart) {
         headers['X-Holik-User-Seal'] = sealAtStart;
@@ -274,6 +303,7 @@ export default function App() {
       void fetch('/api/auth/heartbeat', {
         method: 'POST',
         headers,
+        body: JSON.stringify(sealAtStart ? { userSeal: sealAtStart } : {}),
       })
         .then(async (res) => {
           if (authEpochRef.current !== epoch) return;
@@ -283,11 +313,12 @@ export default function App() {
             user?: SiteUser;
             userSeal?: string;
           } | null;
-          if (res.status === 401 && data?.reason === 'USER_DELETED') {
-            authEpochRef.current += 1;
-            setCurrentUser(null);
-            setUserToken(null);
-            setUserSeal(null);
+          if (res.status === 401 && (data?.reason === 'USER_DELETED' || data?.reason === 'INVALID_TOKEN')) {
+            invalidateLocalAuthSession(
+              data.reason === 'USER_DELETED'
+                ? 'החשבון הוסר או אופס במעבדה. התחברו מחדש או צרו חשבון חדש.'
+                : 'תוקף החיבור פג או שהשרת הופעל מחדש. התחברו מחדש כדי להמשיך.'
+            );
             return;
           }
           if (res.ok && data?.ok && data.user) {
@@ -323,20 +354,25 @@ export default function App() {
     return () => {
       clearInterval(heartbeat);
     };
-  }, [userToken]);
+  }, [invalidateLocalAuthSession, userToken]);
 
   const handleLogout = useCallback(() => {
+    const activeToken = userTokenRef.current || userToken;
+    const prevName = currentUserRef.current?.username;
+    if (prevName) setLastAuthUsername(prevName);
     authEpochRef.current += 1;
     userMutationSeqRef.current += 1;
-    if (userToken) {
+    if (activeToken) {
       void fetch('/api/auth/logout', {
         method: 'POST',
-        headers: { Authorization: `Bearer ${userToken}` },
+        headers: { Authorization: `Bearer ${activeToken}` },
       }).catch(() => {});
     }
     saveStoredAuthSession(null);
     currentUserRef.current = null;
+    userTokenRef.current = null;
     userSealRef.current = null;
+    setAuthNotice(null);
     setCurrentUser(null);
     setUserToken(null);
     setUserSeal(null);
@@ -350,7 +386,8 @@ export default function App() {
 
   const handleEarnStageKlonks = useCallback(
     (gameId: HolikGameId, clearedLevel: number) => {
-      if (!userToken || !currentUserRef.current) return;
+      const activeToken = userTokenRef.current || userToken;
+      if (!activeToken || !currentUserRef.current) return;
       const epoch = authEpochRef.current;
       const equipped = getHolikById(currentUserRef.current.activeHolikId);
       const buffs = aggregateGameBuffs(equipped, gameId);
@@ -364,19 +401,20 @@ export default function App() {
       setCurrentUser(optimisticUser);
       saveStoredAuthSession({
         user: optimisticUser,
-        userToken,
+        userToken: activeToken,
         userSeal: userSealRef.current,
       });
 
       const task = userMutationQueueRef.current.then(async () => {
         if (authEpochRef.current !== epoch) return;
         try {
+          const currentSeal = userSealRef.current;
           const headers: Record<string, string> = {
             'Content-Type': 'application/json',
-            Authorization: `Bearer ${userToken}`,
+            Authorization: `Bearer ${activeToken}`,
           };
-          if (userSealRef.current) {
-            headers['X-Holik-User-Seal'] = userSealRef.current;
+          if (currentSeal) {
+            headers['X-Holik-User-Seal'] = currentSeal;
           }
           const res = await fetch('/api/user/reward', {
             method: 'POST',
@@ -385,9 +423,18 @@ export default function App() {
               gameId,
               clearedLevel,
               klonkBonusPct: buffs.klonkBonusPct,
+              ...(currentSeal ? { userSeal: currentSeal } : {}),
             }),
           });
-          if (!res.ok || authEpochRef.current !== epoch) return;
+          if (authEpochRef.current !== epoch) return;
+          if (res.status === 401) {
+            const errData = (await res.json().catch(() => null)) as { reason?: string } | null;
+            if (errData?.reason === 'INVALID_TOKEN' || errData?.reason === 'USER_DELETED') {
+              invalidateLocalAuthSession('תוקף החיבור פג או שהשרת אותחל. התחברו מחדש כדי לשמור קלונקים.');
+            }
+            return;
+          }
+          if (!res.ok) return;
           const data = (await res.json()) as { ok?: boolean; user?: SiteUser; userSeal?: string };
           if (data.ok && data.user) {
             if (typeof data.userSeal === 'string' && data.userSeal) {
@@ -412,46 +459,69 @@ export default function App() {
       });
       userMutationQueueRef.current = task.catch(() => {});
     },
-    [userToken]
+    [invalidateLocalAuthSession, userToken]
   );
 
   const handleBuyHolik = useCallback(
     async (holikId: string): Promise<{ ok: boolean; message?: string }> => {
-      if (!userToken) return { ok: false, message: 'נדרשת התחברות.' };
+      const activeToken = userTokenRef.current || userToken;
+      if (!activeToken) {
+        invalidateLocalAuthSession('נדרשת התחברות כדי לבצע רכישה בחנות.');
+        return { ok: false, message: 'נדרשת התחברות.' };
+      }
       const epoch = authEpochRef.current;
       userMutationSeqRef.current += 1;
       const mySeq = userMutationSeqRef.current;
 
       const run = userMutationQueueRef.current.then(async (): Promise<{ ok: boolean; message?: string }> => {
         try {
+          const currentSeal = userSealRef.current;
           const headers: Record<string, string> = {
             'Content-Type': 'application/json',
-            Authorization: `Bearer ${userToken}`,
+            Authorization: `Bearer ${activeToken}`,
           };
-          if (userSealRef.current) headers['X-Holik-User-Seal'] = userSealRef.current;
+          if (currentSeal) headers['X-Holik-User-Seal'] = currentSeal;
           const res = await fetch('/api/user/buy-holik', {
             method: 'POST',
             headers,
-            body: JSON.stringify({ holikId }),
+            body: JSON.stringify({
+              holikId,
+              ...(currentSeal ? { userSeal: currentSeal } : {}),
+            }),
           });
-          const data = (await res.json()) as {
+          const data = (await res.json().catch(() => null)) as {
             ok?: boolean;
+            reason?: string;
             user?: SiteUser;
             userSeal?: string;
             message?: string;
-          };
-          if (res.ok && data.ok && data.user && authEpochRef.current === epoch) {
-            if (typeof data.userSeal === 'string' && data.userSeal) {
-              userSealRef.current = data.userSeal;
-              setUserSeal(data.userSeal);
+          } | null;
+          if (res.status === 401 && authEpochRef.current === epoch) {
+            invalidateLocalAuthSession('תוקף ההתחברות פג או שהשרת הופעל מחדש. התחברו מחדש ונסו לרכוש שוב.');
+            return { ok: false, message: data?.message || 'נדרשת התחברות מחדש.' };
+          }
+          if (res.ok && data?.ok && data.user && authEpochRef.current === epoch) {
+            const nextSeal = typeof data.userSeal === 'string' && data.userSeal ? data.userSeal : userSealRef.current;
+            if (nextSeal) {
+              userSealRef.current = nextSeal;
+              setUserSeal(nextSeal);
             }
-            if (userMutationSeqRef.current === mySeq) {
-              currentUserRef.current = data.user;
-              setCurrentUser(data.user);
-            }
+            const nextUser =
+              reconcileUserFromServer(currentUserRef.current, data.user, {
+                seqAtStart: mySeq,
+                currentSeq: userMutationSeqRef.current,
+                allowLowerKlonks: true,
+              }) ?? data.user;
+            currentUserRef.current = nextUser;
+            setCurrentUser(nextUser);
+            saveStoredAuthSession({
+              user: nextUser,
+              userToken: activeToken,
+              userSeal: nextSeal ?? null,
+            });
             return { ok: true };
           }
-          return { ok: false, message: data.message || 'הרכישה נכשלה.' };
+          return { ok: false, message: data?.message || 'הרכישה נכשלה.' };
         } catch {
           return { ok: false, message: 'תקלת תקשורת עם השרת.' };
         }
@@ -459,12 +529,13 @@ export default function App() {
       userMutationQueueRef.current = run.catch(() => {});
       return run;
     },
-    [userToken]
+    [invalidateLocalAuthSession, userToken]
   );
 
   const handleEquipHolik = useCallback(
     async (holikId: string) => {
-      if (!userToken) return;
+      const activeToken = userTokenRef.current || userToken;
+      if (!activeToken) return;
       const epoch = authEpochRef.current;
       userMutationSeqRef.current += 1;
       const mySeq = userMutationSeqRef.current;
@@ -476,18 +547,33 @@ export default function App() {
 
       const task = userMutationQueueRef.current.then(async () => {
         try {
+          const currentSeal = userSealRef.current;
           const headers: Record<string, string> = {
             'Content-Type': 'application/json',
-            Authorization: `Bearer ${userToken}`,
+            Authorization: `Bearer ${activeToken}`,
           };
-          if (userSealRef.current) headers['X-Holik-User-Seal'] = userSealRef.current;
+          if (currentSeal) headers['X-Holik-User-Seal'] = currentSeal;
           const res = await fetch('/api/user/equip-holik', {
             method: 'POST',
             headers,
-            body: JSON.stringify({ holikId }),
+            body: JSON.stringify({
+              holikId,
+              ...(currentSeal ? { userSeal: currentSeal } : {}),
+            }),
           });
-          const data = (await res.json()) as { ok?: boolean; user?: SiteUser; userSeal?: string };
-          if (res.ok && data.ok && data.user && authEpochRef.current === epoch) {
+          if (res.status === 401 && authEpochRef.current === epoch) {
+            const errData = (await res.json().catch(() => null)) as { reason?: string } | null;
+            if (errData?.reason === 'INVALID_TOKEN' || errData?.reason === 'USER_DELETED') {
+              invalidateLocalAuthSession('תוקף ההתחברות פג. התחברו מחדש כדי לשמור בחירת חוליק.');
+            }
+            return;
+          }
+          const data = (await res.json().catch(() => null)) as {
+            ok?: boolean;
+            user?: SiteUser;
+            userSeal?: string;
+          } | null;
+          if (res.ok && data?.ok && data.user && authEpochRef.current === epoch) {
             if (typeof data.userSeal === 'string' && data.userSeal) {
               userSealRef.current = data.userSeal;
               setUserSeal(data.userSeal);
@@ -511,7 +597,7 @@ export default function App() {
       });
       userMutationQueueRef.current = task.catch(() => {});
     },
-    [userToken]
+    [invalidateLocalAuthSession, userToken]
   );
 
   const syncParticleSnapshot = useCallback(() => {
@@ -940,12 +1026,17 @@ export default function App() {
   if (!currentUser || !userToken) {
     return (
       <AuthGateScreen
+        initialUsername={lastAuthUsername}
+        sessionNotice={authNotice}
         onAuthenticated={(user, token, seal) => {
           authEpochRef.current += 1;
           userMutationSeqRef.current += 1;
           const nextSeal = seal ?? null;
           currentUserRef.current = user;
+          userTokenRef.current = token;
           userSealRef.current = nextSeal;
+          setAuthNotice(null);
+          setLastAuthUsername(user.username);
           saveStoredAuthSession({ user, userToken: token, userSeal: nextSeal });
           setCurrentUser(user);
           setUserToken(token);
